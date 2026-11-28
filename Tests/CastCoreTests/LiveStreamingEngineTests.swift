@@ -262,4 +262,79 @@ final class LiveStreamingEngineTests: XCTestCase {
         XCTAssertEqual(debugResp.status, 200)
         XCTAssertEqual(String(decoding: debugResp.body, as: UTF8.self), "{\"custom\":\"provider\"}")
     }
+
+    func testViewerRouteServesHTMLPlayerWithCleanWaitingPlaceholderAndScript() async throws {
+        let engine = MockStreamEngine(port: 0, autoGenerate: false, hostResolver: { "127.0.0.1" })
+        let port = try await engine.start()
+        defer { Task { await engine.stop() } }
+
+        let (status, response, body) = try await get(port, "/view")
+        XCTAssertEqual(status, 200)
+        let contentType = response.value(forHTTPHeaderField: "Content-Type") ?? ""
+        XCTAssertTrue(contentType.hasPrefix("text/html"), "Expected text/html, got: \(contentType)")
+
+        let html = String(decoding: body, as: UTF8.self)
+        XCTAssertTrue(html.contains("Waiting for stream..."), "Must have clean waiting placeholder")
+        XCTAssertTrue(html.contains("<script src=\"/hls.js\"></script>"), "Must reference bundled hls.js")
+        XCTAssertTrue(html.contains("<video"), "Must contain HTML5 video element")
+        XCTAssertTrue(html.contains("liveSyncDurationCount"), "Must configure low-latency live playback")
+    }
+
+    func testBundledHLSJSServedOfflineWithoutInternet() async throws {
+        let engine = MockStreamEngine(port: 0, autoGenerate: false)
+        let port = try await engine.start()
+        defer { Task { await engine.stop() } }
+
+        let (status, response, body) = try await get(port, "/hls.js")
+        XCTAssertEqual(status, 200)
+        let contentType = response.value(forHTTPHeaderField: "Content-Type") ?? ""
+        XCTAssertTrue(contentType.hasPrefix("application/javascript"), "Expected JS MIME type, got: \(contentType)")
+        XCTAssertGreaterThan(body.count, 100_000, "Bundled hls.js must be a complete script > 100KB")
+        let script = String(decoding: body.prefix(500), as: UTF8.self)
+        XCTAssertTrue(script.contains("hls.js") || script.contains("Hls") || script.contains("function"), "Valid script header")
+    }
+
+    func testLiveStreamingEngineExposesViewerURL() async throws {
+        let engine = MockStreamEngine(port: 0, autoGenerate: false, hostResolver: { "192.168.1.100" })
+        XCTAssertNil(engine.viewerURL)
+        XCTAssertNil(engine.status.viewerURL)
+
+        let port = try await engine.start()
+        defer { Task { await engine.stop() } }
+
+        XCTAssertEqual(engine.viewerURL, "http://192.168.1.100:\(port)/view")
+        XCTAssertEqual(engine.status.viewerURL, "http://192.168.1.100:\(port)/view")
+
+        let (_, _, body) = try await get(port, "/debug")
+        let decoded = try JSONDecoder().decode(LiveStreamStatus.self, from: body)
+        XCTAssertEqual(decoded.viewerURL, "http://192.168.1.100:\(port)/view")
+
+        await engine.stop()
+        XCTAssertNil(engine.viewerURL)
+    }
+
+    func testViewerPlaceholderTransitionsWhenSegmentsAreAvailable() async throws {
+        let engine = MockStreamEngine(port: 0, autoGenerate: false, hostResolver: { "127.0.0.1" })
+        let port = try await engine.start()
+        defer { Task { await engine.stop() } }
+
+        // Before segment: engine is waiting for stream, playlist is 404
+        XCTAssertEqual(engine.status.phase, .waitingForStream)
+        let beforeResp = try await get(port, "/stream.m3u8")
+        XCTAssertEqual(beforeResp.status, 404)
+
+        // Viewer HTML page is served
+        let viewResp = try await get(port, "/view")
+        XCTAssertEqual(viewResp.status, 200)
+        let html = String(decoding: viewResp.body, as: UTF8.self)
+        XCTAssertTrue(html.contains("Waiting for stream..."))
+
+        // Produce a segment
+        engine.produceSegment()
+        XCTAssertEqual(engine.status.phase, .streaming)
+
+        // Stream playlist is now available (200 OK) for low-latency player to begin
+        let afterResp = try await get(port, "/stream.m3u8")
+        XCTAssertEqual(afterResp.status, 200)
+    }
 }

@@ -54,6 +54,8 @@ public struct MirrorSessionStatus: Sendable, Equatable {
     public let phase: MirrorSessionPhase
     /// `http://<wifi-ip>:<port>/view`; nil until started.
     public let streamURL: String?
+    /// Browser viewer URL alias for streamURL.
+    public var viewerURL: String? { streamURL }
     /// Bound HTTP port; 0 while not running.
     public let port: UInt16
     public let segmentCount: Int

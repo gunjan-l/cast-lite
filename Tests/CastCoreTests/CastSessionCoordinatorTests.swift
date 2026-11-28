@@ -624,6 +624,43 @@ final class CastSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(stateAfterDeselect, .disconnected)
     }
 
+    func testBrowserOnlyScreenMirrorWhenNoTVSelected() async throws {
+        let coordinator = CastSessionCoordinator()
+        let mirrorStream = MirrorStream(port: 0)
+        let netHelper = makeNetworkHelper()
+
+        let initialDevice = await coordinator.selectedDevice
+        XCTAssertNil(initialDevice)
+        let initialViewerURL = await coordinator.currentViewerURL
+        XCTAssertNil(initialViewerURL)
+
+        let streamURL = try await coordinator.startScreenMirror(
+            mirrorStream: mirrorStream,
+            networkHelper: netHelper
+        )
+
+        XCTAssertTrue(streamURL.contains(".m3u8"))
+        let viewerURL = await coordinator.currentViewerURL
+        XCTAssertNotNil(viewerURL)
+        XCTAssertTrue(viewerURL?.hasSuffix("/view") == true)
+
+        let state = await coordinator.connectionState
+        XCTAssertEqual(state, .streaming)
+        XCTAssertTrue(mirrorStream.isStreaming)
+        let isPlaying = await coordinator.isPlaying
+        XCTAssertTrue(isPlaying)
+
+        try await coordinator.stopScreenMirror(mirrorStream: mirrorStream)
+
+        XCTAssertFalse(mirrorStream.isStreaming)
+        let stoppedPlaying = await coordinator.isPlaying
+        XCTAssertFalse(stoppedPlaying)
+        let stoppedViewerURL = await coordinator.currentViewerURL
+        XCTAssertNil(stoppedViewerURL)
+        let stoppedState = await coordinator.connectionState
+        XCTAssertEqual(stoppedState, .disconnected)
+    }
+
     final class AtomicCounter: @unchecked Sendable {
         private let lock = NSLock()
         private var _count: Int = 0

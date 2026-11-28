@@ -9,6 +9,7 @@ struct StatusInput: Equatable {
     var selectedDeviceName: String?
     var errorMessage: String?
     var localNetworkDeclined: Bool
+    var viewerURL: String? = nil
 }
 
 /// What the user reads: one SF Symbol, a title, a subtitle, and optional error text.
@@ -17,6 +18,7 @@ struct StatusModel: Equatable {
     var title: String
     var subtitle: String
     var errorText: String?
+    var viewerURL: String? = nil
 }
 
 enum StatusPresentation {
@@ -24,6 +26,9 @@ enum StatusPresentation {
         var model = base(for: input)
         // An error stays visible until app state clears it; the mapping never drops it.
         model.errorText = input.errorMessage ?? stateError(input.connectionState)
+        if input.connectionState == .streaming {
+            model.viewerURL = input.viewerURL
+        }
         return model
     }
 
@@ -42,6 +47,14 @@ enum StatusPresentation {
         }
 
         guard let tv = input.selectedDeviceName else {
+            if input.connectionState == .streaming && input.viewerURL != nil {
+                return StatusModel(
+                    symbol: "globe",
+                    title: "Browser Mirroring",
+                    subtitle: "Open \(input.viewerURL!) in any browser on your Wi-Fi.",
+                    viewerURL: input.viewerURL
+                )
+            }
             if input.isScanning {
                 return StatusModel(
                     symbol: "magnifyingglass",
@@ -97,7 +110,13 @@ enum StatusAnnouncement {
         switch newInput.connectionState {
         case .streaming where !wasStreaming:
             if recovering { return "Mirroring resumed." }
-            return "Mirroring started on \(newInput.selectedDeviceName ?? "your TV")."
+            if let tv = newInput.selectedDeviceName {
+                return "Mirroring started on \(tv)."
+            } else if let viewer = newInput.viewerURL {
+                return "Mirroring started. Open \(viewer) in your browser."
+            } else {
+                return "Mirroring started on your TV."
+            }
         case .ready where recovering:
             return "Connection recovered."
         default:

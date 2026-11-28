@@ -74,6 +74,13 @@ public final class MockStreamEngine: LiveStreamingEngine, @unchecked Sendable {
         return "http://\(host):\(boundPortInternal)/playlist.m3u8"
     }
 
+    public var viewerURL: String? {
+        lock.lock(); defer { lock.unlock() }
+        guard running, boundPortInternal > 0 else { return nil }
+        let host = hostResolver() ?? "127.0.0.1"
+        return "http://\(host):\(boundPortInternal)/view"
+    }
+
     public var status: LiveStreamStatus {
         lock.lock(); defer { lock.unlock() }
         let phase: LiveStreamPhase
@@ -85,11 +92,15 @@ public final class MockStreamEngine: LiveStreamingEngine, @unchecked Sendable {
         let url: String? = (running && boundPortInternal > 0)
             ? "http://\(hostResolver() ?? "127.0.0.1"):\(boundPortInternal)/playlist.m3u8"
             : nil
+        let viewer: String? = (running && boundPortInternal > 0)
+            ? "http://\(hostResolver() ?? "127.0.0.1"):\(boundPortInternal)/view"
+            : nil
         return LiveStreamStatus(
             phase: phase,
             port: boundPortInternal,
             segmentCount: completedSegmentCount,
-            streamURL: url
+            streamURL: url,
+            viewerURL: viewer
         )
     }
 
@@ -154,7 +165,16 @@ public final class MockStreamEngine: LiveStreamingEngine, @unchecked Sendable {
             )
         }
 
-        // 2. Debug status route
+        // 2. Browser viewer routes
+        await server.registerRoute(path: "/view") { _ in
+            HTTPResponse.ok(body: MirrorViewerPage.html, contentType: "text/html; charset=utf-8")
+        }
+
+        await server.registerRoute(path: "/hls.js") { _ in
+            HTTPResponse.ok(data: MirrorViewerPage.hlsJS, contentType: "application/javascript; charset=utf-8")
+        }
+
+        // 3. Debug status route
         await server.registerRoute(path: "/debug") { _ in
             if let custom = owner.currentDebugProvider() {
                 return HTTPResponse.ok(data: custom(), contentType: "application/json")

@@ -94,6 +94,7 @@ public actor CastSessionCoordinator {
     public private(set) var activeMirrorStream: MirrorStream?
 
     public private(set) var currentMediaURL: String?
+    public private(set) var currentViewerURL: String?
     public private(set) var currentMediaTitle: String?
     public private(set) var isPlaying: Bool = false
     public private(set) var currentPositionSeconds: Double = 0
@@ -291,8 +292,10 @@ public actor CastSessionCoordinator {
         let boundPort = try await mirrorStream.start()
         let portToUse = UInt16(port ?? Int(boundPort))
         let resolvedURL: String
+        let viewerURL: String
         do {
             (resolvedURL, _) = try networkHelper.resolveStreamURL(port: portToUse, path: "stream.m3u8")
+            (viewerURL, _) = try networkHelper.resolveStreamURL(port: portToUse, path: "view")
         } catch {
             await mirrorStream.stop()
             self.activeMirrorStream = nil
@@ -300,9 +303,14 @@ public actor CastSessionCoordinator {
             throw error
         }
         self.currentMediaURL = resolvedURL
+        self.currentViewerURL = viewerURL
 
         if let device = selectedDevice {
             try await castMedia(url: resolvedURL, to: device, title: "Screen Mirror")
+        } else {
+            // Browser-only session when no TV is selected
+            self.isPlaying = true
+            transition(.playing, ready: true)
         }
 
         return resolvedURL
@@ -317,6 +325,9 @@ public actor CastSessionCoordinator {
         }
         await mirrorStream.stop()
         self.activeMirrorStream = nil
+        self.currentViewerURL = nil
+        self.currentMediaURL = nil
+        self.isPlaying = false
         if let client = self.castClient, await client.isConnected {
             transition(.idle, ready: true)
         /* Non-Chromecast branch commented out
@@ -435,13 +446,15 @@ public actor CastSessionCoordinator {
     }
 
     public func stop(disconnect: Bool = true) async throws {
+        self.isPlaying = false
+        self.currentMediaURL = nil
+        self.currentViewerURL = nil
+        self.currentMediaTitle = nil
+
         guard let device = selectedDevice else {
             transition(.idle, ready: false)
             return
         }
-        self.isPlaying = false
-        self.currentMediaURL = nil
-        self.currentMediaTitle = nil
 
         switch device.type {
         /* Non-Chromecast protocols commented out

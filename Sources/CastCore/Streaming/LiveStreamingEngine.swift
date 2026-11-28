@@ -15,17 +15,20 @@ public struct LiveStreamStatus: Sendable, Codable, Equatable {
     public let port: UInt16
     public let segmentCount: Int
     public let streamURL: String?
+    public let viewerURL: String?
 
     public init(
         phase: LiveStreamPhase,
         port: UInt16,
         segmentCount: Int,
-        streamURL: String? = nil
+        streamURL: String? = nil,
+        viewerURL: String? = nil
     ) {
         self.phase = phase
         self.port = port
         self.segmentCount = segmentCount
         self.streamURL = streamURL
+        self.viewerURL = viewerURL
     }
 }
 
@@ -40,6 +43,9 @@ public protocol LiveStreamingEngine: AnyObject, Sendable {
 
     /// The published stream URL (e.g. `http://<ip>:<port>/playlist.m3u8`), nil when not streaming.
     var streamURL: String? { get }
+
+    /// The published browser viewer URL (e.g. `http://<ip>:<port>/view`), nil when not streaming.
+    var viewerURL: String? { get }
 
     /// Snapshot of current stream engine status.
     var status: LiveStreamStatus { get }
@@ -63,4 +69,14 @@ public extension LiveStreamingEngine {
 
     /// Convenience snapshot method.
     func currentStatus() -> LiveStreamStatus { status }
+
+    /// Default viewer URL derived from streamURL or port when running.
+    var viewerURL: String? {
+        guard isStreaming, boundPort > 0 else { return nil }
+        if let sURL = streamURL, let url = URL(string: sURL), let host = url.host {
+            let portStr = url.port.map { ":\($0)" } ?? ""
+            return "\(url.scheme ?? "http")://\(host)\(portStr)/view"
+        }
+        return nil
+    }
 }
