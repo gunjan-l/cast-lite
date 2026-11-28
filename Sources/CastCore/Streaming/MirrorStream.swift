@@ -54,15 +54,21 @@ public final class MirrorStream: @unchecked Sendable {
         await server.registerRoute(path: "/hls.js") { _ in
             HTTPResponse.ok(data: MirrorViewerPage.hlsJS, contentType: "application/javascript; charset=utf-8")
         }
-        await server.registerRoute(path: "/stream.m3u8") { _ in
+        let playlistHandler: HTTPServer.RouteHandler = { _ in
             guard let playlist = segmenter.playlist() else { return HTTPResponse.notFound() }
             return HTTPResponse(
                 statusCode: 200,
                 statusText: "OK",
-                headers: ["Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "no-cache"],
+                headers: [
+                    "Content-Type": "application/vnd.apple.mpegurl",
+                    "Cache-Control": "no-cache, no-store, must-revalidate",
+                    "Access-Control-Allow-Origin": "*"
+                ],
                 body: Data(playlist.utf8)
             )
         }
+        await server.registerRoute(path: "/stream.m3u8", handler: playlistHandler)
+        await server.registerRoute(path: "/playlist.m3u8", handler: playlistHandler)
         await server.registerRoute(path: "/debug") { _ in
             if let custom = owner.currentDebugProvider() {
                 return HTTPResponse.ok(data: custom(), contentType: "application/json")

@@ -301,4 +301,95 @@ final class MirrorSessionTests: XCTestCase {
             XCTFail("server should be down")
         } catch {}
     }
+
+    // MARK: - Issue #21 Gating, TV Remote & LiveStreamingEngine Tests
+
+    func testLiveStreamingEngineSeamGatesLoadUntilFirstSegment() async throws {
+        let receiver = Receiver()
+        let mockEngine = MockStreamEngine(port: 0, autoGenerate: false, hostResolver: { "192.168.1.20" })
+        let session = MirrorSession(
+            streamingEngine: mockEngine,
+            castTransportFactory: { _ in receiver.transport },
+            hostResolver: { "192.168.1.20" }
+        )
+
+        let viewerURL = try await session.start(handoff: MirrorHandoff(selection: .device(tv("chosen")), quality: .high))
+        XCTAssertTrue(viewerURL.contains("192.168.1.20"))
+
+        // Segment count is 0, so no LOAD command should have been dispatched yet
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(mockEngine.status.segmentCount, 0)
+        XCTAssertTrue(castPayloads(receiver, namespace: CastNamespaces.media, type: "LOAD").isEmpty)
+
+        // Produce first segment to un-gate LOAD
+        mockEngine.produceSegment()
+        XCTAssertEqual(mockEngine.status.segmentCount, 1)
+
+        await session.awaitCastSettled()
+
+        let loads = castPayloads(receiver, namespace: CastNamespaces.media, type: "LOAD")
+        XCTAssertEqual(loads.count, 1)
+
+        guard let media = loads.first?["media"] as? [String: Any] else {
+            return XCTFail("Missing media object in LOAD payload")
+        }
+        XCTAssertEqual(media["streamType"] as? String, "LIVE")
+        XCTAssertEqual(media["contentType"] as? String, "application/x-mpegURL")
+        XCTAssertEqual(media["hlsVideoSegmentFormat"] as? String, "mpeg2_ts")
+        let contentId = media["contentId"] as? String ?? ""
+        XCTAssertTrue(contentId.hasSuffix("/playlist.m3u8") || contentId.hasSuffix("/stream.m3u8"))
+        XCTAssertEqual(session.status().castPhase, CastPhase.playing)
+
+        await session.stop()
+    }
+
+    func testTVRemoteStopViaMediaStatusReturnsPhoneSessionToEnded() async throws {
+        let receiver = Receiver()
+        let session = castSession(receiver)
+        _ = try await session.start(handoff: MirrorHandoff(selection: .device(tv("chosen")), quality: .high))
+        feedTwoSegments(session)
+        await session.awaitCastSettled()
+        XCTAssertEqual(session.status().castPhase, .playing)
+
+        // Remote user presses stop/back on TV
+        receiver.pushMediaStatus(state: "IDLE", idleReason: "CANCELLED")
+
+        // Wait for session to return to ended
+        let deadline = Date().addingTimeInterval(2.0)
+        while Date() < deadline && session.status().phase != .ended {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+
+        XCTAssertEqual(session.status().phase, .ended)
+        guard case .ended = session.status().castPhase else {
+            return XCTFail("Expected castPhase to be .ended, got \(String(describing: session.status().castPhase))")
+        }
+    }
+
+    func testLoopbackHostWithCastTargetFailsFastWithNetworkUnavailable() async throws {
+        let receiver = Receiver()
+        let session = MirrorSession(
+            port: 0,
+            castTransportFactory: { _ in receiver.transport },
+            hostResolver: { "127.0.0.1" }
+        )
+
+        do {
+            _ = try await session.start(handoff: MirrorHandoff(selection: .device(tv("chosen")), quality: .high))
+            XCTFail("Expected start with loopback to fail fast")
+        } catch let failure as CastFailure {
+            guard case .networkUnavailable = failure else {
+                return XCTFail("Expected .networkUnavailable, got \(failure)")
+            }
+        } catch {
+            // StreamURLError or other failure
+        }
+
+        let status = session.status()
+        XCTAssertEqual(status.phase, .failed)
+        guard case .failed(.networkUnavailable) = status.castPhase else {
+            return XCTFail("Expected castPhase to be .failed(.networkUnavailable), got \(String(describing: status.castPhase))")
+        }
+        XCTAssertTrue(castPayloads(receiver, namespace: CastNamespaces.media, type: "LOAD").isEmpty)
+    }
 }

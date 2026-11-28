@@ -1106,5 +1106,119 @@ final class CastSessionCoordinatorTests: XCTestCase {
         let phase = await coordinator.phase
         XCTAssertEqual(phase, .failed(.connectTimeout))
     }
+
+    // MARK: - TV Remote Events & Loopback Gating
+
+    func testMediaStatusRemoteStopTransitionsToEndedAndCleansUp() async throws {
+        let mockDevice = MockChromecastDevice()
+        let coordinator = CastSessionCoordinator(transportFactory: { _ in mockDevice.transport }, reconnectDelay: 0)
+        try await coordinator.castMedia(url: "http://192.168.1.10:8080/stream.m3u8", to: makeChromecastDevice())
+
+        mockDevice.pushMediaStatus(state: "IDLE", idleReason: "CANCELLED")
+
+        let ended = await waitForPhase(coordinator, .ended("cancelled"))
+        XCTAssertTrue(ended)
+        let isPlaying = await coordinator.isPlaying
+        XCTAssertFalse(isPlaying)
+        let mediaSessionId = await coordinator.mediaSessionId
+        XCTAssertNil(mediaSessionId)
+        let transportId = await coordinator.castClient?.activeTransportId
+        XCTAssertNil(transportId)
+    }
+
+    func testMediaStatusRemoteInterruptedTransitionsToEnded() async throws {
+        let mockDevice = MockChromecastDevice()
+        let coordinator = CastSessionCoordinator(transportFactory: { _ in mockDevice.transport }, reconnectDelay: 0)
+        try await coordinator.castMedia(url: "http://192.168.1.10:8080/stream.m3u8", to: makeChromecastDevice())
+
+        mockDevice.pushMediaStatus(state: "IDLE", idleReason: "INTERRUPTED")
+
+        let ended = await waitForPhase(coordinator, .ended("interrupted"))
+        XCTAssertTrue(ended)
+        let isPlaying = await coordinator.isPlaying
+        XCTAssertFalse(isPlaying)
+    }
+
+    func testMediaStatusEmptyStatusListTransitionsToEnded() async throws {
+        let mockDevice = MockChromecastDevice()
+        let coordinator = CastSessionCoordinator(transportFactory: { _ in mockDevice.transport }, reconnectDelay: 0)
+        try await coordinator.castMedia(url: "http://192.168.1.10:8080/stream.m3u8", to: makeChromecastDevice())
+
+        mockDevice.pushFromReceiver(namespace: CastNamespaces.media, json: """
+        {"type":"MEDIA_STATUS","requestId":0,"status":[]}
+        """)
+
+        let ended = await waitForPhase(coordinator, .ended(CastSessionCoordinator.stoppedOnTV))
+        XCTAssertTrue(ended)
+        let isPlaying = await coordinator.isPlaying
+        XCTAssertFalse(isPlaying)
+    }
+
+    func testCastMediaWithLoopbackAddressFailsFastWithNetworkUnavailable() async throws {
+        let mockDevice = MockChromecastDevice()
+        let coordinator = CastSessionCoordinator(transportFactory: { _ in mockDevice.transport })
+
+        do {
+            try await coordinator.castMedia(url: "http://127.0.0.1:8080/playlist.m3u8", to: makeChromecastDevice())
+            XCTFail("Expected loopback URL to fail fast with networkUnavailable")
+        } catch let failure as CastFailure {
+            guard case .networkUnavailable = failure else {
+                return XCTFail("Expected .networkUnavailable, got \(failure)")
+            }
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        let phase = await coordinator.phase
+        guard case .failed(.networkUnavailable) = phase else {
+            return XCTFail("Expected coordinator phase .failed(.networkUnavailable), got \(phase)")
+        }
+        XCTAssertTrue(loadMessages(mockDevice).isEmpty, "No LOAD message should be dispatched for loopback URL")
+    }
+
+    func testStartScreenMirrorWithLiveStreamingEngineAndFirstSegmentGating() async throws {
+        let mockDevice = MockChromecastDevice()
+        let coordinator = CastSessionCoordinator(transportFactory: { _ in mockDevice.transport })
+        let device = makeChromecastDevice()
+        try await coordinator.connect(to: device)
+
+        let mockEngine = MockStreamEngine(port: 0, autoGenerate: false, hostResolver: { "192.168.1.10" })
+        let netHelper = makeNetworkHelper()
+
+        let task = Task<String, Error> {
+            try await coordinator.startScreenMirror(
+                engine: mockEngine,
+                networkHelper: netHelper,
+                waitForFirstSegment: true
+            )
+        }
+
+        // Before segment produced, LOAD is gated
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(loadMessages(mockDevice).isEmpty)
+
+        // Produce segment to unblock gating
+        mockEngine.produceSegment()
+        let streamURL = try await task.value
+
+        XCTAssertTrue(streamURL.contains("playlist.m3u8"))
+        let loadMsg = loadMessages(mockDevice).first
+        XCTAssertNotNil(loadMsg)
+
+        guard let payloadUtf8 = loadMsg?.payloadUtf8,
+              let data = payloadUtf8.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let media = json["media"] as? [String: Any] else {
+            return XCTFail("Missing or invalid media payload in LOAD message")
+        }
+
+        XCTAssertEqual(media["streamType"] as? String, "LIVE")
+        XCTAssertEqual(media["contentType"] as? String, "application/x-mpegURL")
+        XCTAssertEqual(media["hlsVideoSegmentFormat"] as? String, "mpeg2_ts")
+
+        try await coordinator.stopScreenMirror(engine: mockEngine)
+        let isStreaming = mockEngine.isStreaming
+        XCTAssertFalse(isStreaming)
+    }
 }
 

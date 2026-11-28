@@ -74,6 +74,7 @@ public final class MirrorSession: @unchecked Sendable {
     public typealias HostResolver = @Sendable () throws -> String
 
     private let stream: MirrorStream
+    private let streamingEngine: (any LiveStreamingEngine)?
     private let discoveryFallback: DiscoveryFallback
     let castTransportFactory: CastTransportFactory?
     private let hostResolver: HostResolver
@@ -93,15 +94,21 @@ public final class MirrorSession: @unchecked Sendable {
 
     public init(
         port: UInt16 = 8080,
+        streamingEngine: (any LiveStreamingEngine)? = nil,
         discoveryFallback: @escaping DiscoveryFallback = { [] },
         castTransportFactory: CastTransportFactory? = nil,
         hostResolver: @escaping HostResolver = { try NetworkInterfaceHelper.shared.resolveStreamIP().host }
     ) {
+        self.streamingEngine = streamingEngine
         self.stream = MirrorStream(port: port)
         self.discoveryFallback = discoveryFallback
         self.castTransportFactory = castTransportFactory
         self.hostResolver = hostResolver
-        stream.setDebugProvider { [weak self] in self?.debugJSON() ?? Data("{}".utf8) }
+        if let engine = streamingEngine {
+            engine.setDebugProvider { [weak self] in self?.debugJSON() ?? Data("{}".utf8) }
+        } else {
+            stream.setDebugProvider { [weak self] in self?.debugJSON() ?? Data("{}".utf8) }
+        }
     }
 
     /// Resolves the target, starts the HTTP server and stream, and returns the browser viewer URL.
@@ -124,21 +131,51 @@ public final class MirrorSession: @unchecked Sendable {
         lock.unlock()
 
         do {
-            let port = try await stream.start()
+            let port: UInt16
+            if let engine = streamingEngine {
+                port = try await engine.start()
+            } else {
+                port = try await stream.start()
+            }
             let host: String
             do {
                 host = try hostResolver()
             } catch {
-                await stream.stop()
+                if let engine = streamingEngine {
+                    await engine.stop()
+                } else {
+                    await stream.stop()
+                }
                 throw error
             }
+
+            if case .cast = resolvedTarget {
+                let lower = host.lowercased()
+                if lower == "127.0.0.1" || lower == "localhost" || lower == "::1" || lower == "[::1]" {
+                    if let engine = streamingEngine {
+                        await engine.stop()
+                    } else {
+                        await stream.stop()
+                    }
+                    let failure = CastFailure.networkUnavailable("Cannot cast loopback host to TV (\(host))")
+                    lock.lock()
+                    failed = true
+                    started = false
+                    castPhase = .failed(failure)
+                    lastError = failure.message
+                    lock.unlock()
+                    throw failure
+                }
+            }
+
             let url = NetworkInterfaceHelper.formatStreamURL(host: host, port: port, path: "view")
             lock.lock(); streamURL = url; lock.unlock()
             if case .cast(let device) = resolvedTarget, castTransportFactory != nil {
-                let streamURL = "http://\(host):\(port)/stream.m3u8"
+                let streamPath = (streamingEngine != nil) ? "playlist.m3u8" : "stream.m3u8"
+                let castMediaURL = "http://\(host):\(port)/\(streamPath)"
                 let task = Task<Void, Never> { [weak self] in
                     guard let self else { return }
-                    await self.cast(to: device, streamURL: streamURL)
+                    await self.cast(to: device, streamURL: castMediaURL)
                 }
                 lock.lock(); castTask = task; lock.unlock()
             }
@@ -147,7 +184,11 @@ public final class MirrorSession: @unchecked Sendable {
             lock.lock()
             failed = true
             started = false
-            lastError = error.localizedDescription
+            let failure = Self.castFailure(from: error)
+            lastError = (error as? StreamURLError)?.errorDescription ?? failure.message
+            if case .cast = target {
+                castPhase = .failed(failure)
+            }
             lock.unlock()
             throw error
         }
@@ -183,7 +224,11 @@ public final class MirrorSession: @unchecked Sendable {
                 lock.unlock()
             }
         }
-        await stream.stop()
+        if let engine = streamingEngine {
+            await engine.stop()
+        } else {
+            await stream.stop()
+        }
     }
 
     /// Waits for the background Cast task to finish (playing, failed, or cancelled by `stop`). For tests.
@@ -196,7 +241,20 @@ public final class MirrorSession: @unchecked Sendable {
     /// Waits for the first segment so the TV finds `/stream.m3u8` when it fetches it after LOAD.
     private func cast(to device: DiscoveredDevice, streamURL: String) async {
         guard let factory = castTransportFactory else { return }
-        while stream.status().segmentCount == 0 {
+        if let components = URLComponents(string: streamURL), let host = components.host {
+            let lower = host.lowercased()
+            if lower == "127.0.0.1" || lower == "localhost" || lower == "::1" || lower == "[::1]" {
+                let failure = CastFailure.networkUnavailable("Cannot cast loopback URL to TV (\(host))")
+                lock.lock()
+                if !ended {
+                    castPhase = .failed(failure)
+                    lastError = failure.message
+                }
+                lock.unlock()
+                return
+            }
+        }
+        while currentSegmentCount() == 0 {
             if Task.isCancelled { return }
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
@@ -223,18 +281,46 @@ public final class MirrorSession: @unchecked Sendable {
         }
     }
 
+    private func currentSegmentCount() -> Int {
+        streamingEngine?.status.segmentCount ?? stream.status().segmentCount
+    }
+
     private static func castFailure(from error: Error) -> CastFailure {
-        (error as? CastFailure) ?? .connectionFailed(error.localizedDescription)
+        if let failure = error as? CastFailure { return failure }
+        if let streamURLError = error as? StreamURLError {
+            return .networkUnavailable(streamURLError.localizedDescription)
+        }
+        return .connectionFailed(error.localizedDescription)
     }
 
     private func castPhaseChanged(_ phase: CastPhase) {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
         castPhase = phase
         if case .failed(let failure) = phase { lastError = failure.message }
+        let shouldEndSession: Bool
+        if case .ended = phase {
+            shouldEndSession = started && !ended
+            ended = true
+            started = false
+        } else {
+            shouldEndSession = false
+        }
+        lock.unlock()
+
+        if shouldEndSession {
+            Task { [weak self] in
+                if let engine = self?.streamingEngine {
+                    await engine.stop()
+                } else {
+                    await self?.stream.stop()
+                }
+            }
+        }
     }
 
     public func status() -> MirrorSessionStatus {
-        let s = stream.status()
+        let count = currentSegmentCount()
+        let port = streamingEngine?.boundPort ?? stream.status().port
         lock.lock(); defer { lock.unlock() }
         let phase: MirrorSessionPhase
         if failed {
@@ -244,13 +330,13 @@ public final class MirrorSession: @unchecked Sendable {
         } else if !started {
             phase = .idle
         } else {
-            phase = s.segmentCount > 0 ? .streaming : .waitingForStream
+            phase = count > 0 ? .streaming : .waitingForStream
         }
         return MirrorSessionStatus(
             phase: phase,
             streamURL: streamURL,
-            port: s.port,
-            segmentCount: s.segmentCount,
+            port: port,
+            segmentCount: count,
             lastError: lastError,
             handoffSource: handoffSource,
             target: target,
