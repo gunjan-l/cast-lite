@@ -19,6 +19,7 @@ public final class CastAppState: ObservableObject {
     @Published public var selectedDevice: DiscoveredDevice? = nil
     @Published public var isStreaming: Bool = false
     @Published public var streamURL: String = ""
+    @Published public var viewerURL: String = ""
     @Published public var isPlaying: Bool = false
     @Published public var playbackPosition: Double = 0.0
     @Published public var currentVolume: Double = 80.0
@@ -70,6 +71,7 @@ public final class CastAppState: ObservableObject {
         let err = await coordinator.errorMessage
         let isRecon = await coordinator.isReconnecting
         let mediaURL = await coordinator.currentMediaURL
+        let resolvedViewerURL = await coordinator.currentViewerURL
 
         self.isPlaying = isPlay
         self.playbackPosition = pos
@@ -80,6 +82,17 @@ public final class CastAppState: ObservableObject {
         self.isReconnecting = isRecon
         if let mediaURL = mediaURL, !mediaURL.isEmpty {
             self.streamURL = mediaURL
+        }
+        if let resolvedViewerURL = resolvedViewerURL, !resolvedViewerURL.isEmpty {
+            self.viewerURL = resolvedViewerURL
+        } else if let mediaURL = mediaURL, !mediaURL.isEmpty {
+            if mediaURL.hasSuffix("/stream.m3u8") {
+                self.viewerURL = mediaURL.replacingOccurrences(of: "/stream.m3u8", with: "/view")
+            } else if mediaURL.hasSuffix("/playlist.m3u8") {
+                self.viewerURL = mediaURL.replacingOccurrences(of: "/playlist.m3u8", with: "/view")
+            }
+        } else if !self.isStreaming {
+            self.viewerURL = ""
         }
     }
 
