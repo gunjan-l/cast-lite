@@ -81,6 +81,9 @@ targets:
         CFBundleDisplayName: "Cast-Lite Broadcast"
         CFBundleShortVersionString: "1.0.0"
         CFBundleVersion: "1"
+        NSLocalNetworkUsageDescription: "Cast-Lite requires local network access to discover Smart TVs and stream media over Wi-Fi."
+        NSBonjourServices:
+          - "_googlecast._tcp"
         NSExtension:
           NSExtensionPointIdentifier: "com.apple.broadcast-services-upload"
           NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).SampleHandler"

@@ -52,6 +52,8 @@ public actor DiscoveryEngine {
     private var probeTask: Task<Void, Never>?
     */
     private var onDevicesChanged: (@Sendable ([DiscoveredDevice]) -> Void)?
+    private var onDiscoveryError: (@Sendable (BonjourDiscoveryError) -> Void)?
+    public private(set) var lastDiscoveryError: BonjourDiscoveryError?
 
     public init(
         offlineTimeout: TimeInterval = 180.0,
@@ -69,11 +71,20 @@ public actor DiscoveryEngine {
         self.onDevicesChanged = callback
     }
 
+    public func setOnDiscoveryError(_ callback: (@Sendable (BonjourDiscoveryError) -> Void)?) {
+        self.onDiscoveryError = callback
+    }
+
+    public func handleDiscoveryError(_ error: BonjourDiscoveryError) {
+        self.lastDiscoveryError = error
+        onDiscoveryError?(error)
+    }
+
     public func addOrUpdateDevice(_ device: DiscoveredDevice) {
         // Only discover and register Chromecast devices
         guard device.type == .chromecast else { return }
 
-        if let idx = devices.firstIndex(where: { $0.id == device.id }) {
+        if let idx = devices.firstIndex(where: { $0.id == device.id || ($0.ipAddress == device.ipAddress && $0.port == device.port) }) {
             var updated = device
             if !devices[idx].name.isEmpty && devices[idx].name != "Smart TV" && updated.name == "Smart TV" {
                 updated.name = devices[idx].name
@@ -120,6 +131,11 @@ public actor DiscoveryEngine {
             onDeviceRemoved: { [weak self] id in
                 Task { [weak self] in
                     await self?.removeDevice(id: id)
+                }
+            },
+            onError: { [weak self] error in
+                Task { [weak self] in
+                    await self?.handleDiscoveryError(error)
                 }
             }
         )

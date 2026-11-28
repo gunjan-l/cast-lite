@@ -9,16 +9,46 @@ public enum SSDPPacketParser {
 */
 
 public enum MDNSParser {
-    public static func parseChromecast(name: String, ipAddress: String, port: UInt16 = 8009) -> DiscoveredDevice {
+    public static func parseChromecast(
+        name: String,
+        ipAddress: String,
+        port: UInt16 = 8009,
+        txtRecord: [String: String]? = nil
+    ) -> DiscoveredDevice {
+        var friendlyName = name
+        var deviceID = "\(ipAddress):\(port)"
+        if let txt = txtRecord {
+            if let fn = txt["fn"], !fn.isEmpty {
+                friendlyName = fn
+            } else if let md = txt["md"], !md.isEmpty {
+                friendlyName = md
+            }
+            if let id = txt["id"], !id.isEmpty {
+                deviceID = id
+            }
+        }
+        if friendlyName.isEmpty {
+            friendlyName = "Chromecast"
+        }
         return DiscoveredDevice(
-            id: "chromecast-\(ipAddress):\(port)",
-            name: name.isEmpty ? "Chromecast" : name,
+            id: deviceID.hasPrefix("chromecast-") ? deviceID : "chromecast-\(deviceID)",
+            name: friendlyName,
             type: .chromecast,
             ipAddress: ipAddress,
             port: port,
             locationURL: nil,
             lastSeen: Date()
         )
+    }
+
+    public static func parseChromecast(
+        name: String,
+        ipAddress: String,
+        port: UInt16 = 8009,
+        txtData: Data
+    ) -> DiscoveredDevice {
+        let txt = parseTXTRecord(data: txtData)
+        return parseChromecast(name: name, ipAddress: ipAddress, port: port, txtRecord: txt)
     }
 
     public static func parseTXTRecord(data: Data) -> [String: String] {

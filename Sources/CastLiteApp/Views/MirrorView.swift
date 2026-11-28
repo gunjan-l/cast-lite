@@ -35,7 +35,7 @@ public struct MirrorView: View {
             isReconnecting: appState.isReconnecting,
             selectedDeviceName: appState.selectedDevice?.name,
             errorMessage: appState.errorMessage,
-            localNetworkDeclined: localNetworkDeclined
+            localNetworkDeclined: localNetworkDeclined || appState.localNetworkPermissionDenied
         )
     }
 
