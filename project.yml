@@ -54,6 +54,8 @@ targets:
         NSPhotoLibraryUsageDescription: "Cast-Lite needs access to your photos and videos to stream them to your Smart TV."
         NSBonjourServices:
           - "_googlecast._tcp"
+        ALTAppGroups:
+          - "group.com.castlite"
 
   CastLiteAppTests:
     type: bundle.unit-test
@@ -84,6 +86,8 @@ targets:
         NSLocalNetworkUsageDescription: "Cast-Lite requires local network access to discover Smart TVs and stream media over Wi-Fi."
         NSBonjourServices:
           - "_googlecast._tcp"
+        ALTAppGroups:
+          - "group.com.castlite"
         NSExtension:
           NSExtensionPointIdentifier: "com.apple.broadcast-services-upload"
           NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).SampleHandler"

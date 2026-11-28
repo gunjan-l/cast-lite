@@ -28,23 +28,26 @@ public final class CastAppState: ObservableObject {
     @Published public var isScanning: Bool = false
     @Published public var isReconnecting: Bool = false
     @Published public var localNetworkPermissionDenied: Bool = false
+    @Published public var mirrorQuality: MirrorQuality = .high
+
+    public let appGroupDefaults: UserDefaults?
 
     public init(
         coordinator: CastSessionCoordinator = CastSessionCoordinator(),
         networkHelper: NetworkInterfaceHelper = NetworkInterfaceHelper(),
-        discoveryEngine: DiscoveryEngine = DiscoveryEngine()
-        /* subscriptionManager commented out
-        subscriptionManager: SubscriptionManager = SubscriptionManager()
-        */
+        discoveryEngine: DiscoveryEngine = DiscoveryEngine(),
+        appGroupDefaults: UserDefaults? = AppGroupHandoff.appGroupDefaults()
     ) {
         self.coordinator = coordinator
         self.networkHelper = networkHelper
         self.discoveryEngine = discoveryEngine
+        self.appGroupDefaults = appGroupDefaults
         self.selectionController = DeviceSelectionController { [weak self] device in
             await self?.applySelection(device)
         }
 
         setupStateObserver()
+        syncHandoffToAppGroup()
     }
 
     private func setupStateObserver() {
@@ -101,6 +104,20 @@ public final class CastAppState: ObservableObject {
         guard selection.select(device) == .changed else { return }
         self.selectedDevice = selection.device
         selectionController?.select(device)
+        syncHandoffToAppGroup()
+    }
+
+    public func setMirrorQuality(_ quality: MirrorQuality) {
+        guard mirrorQuality != quality else { return }
+        self.mirrorQuality = quality
+        syncHandoffToAppGroup()
+    }
+
+    public func syncHandoffToAppGroup() {
+        guard let defaults = appGroupDefaults else { return }
+        let handoffSelection: MirrorHandoff.Selection = selectedDevice.map { .device($0) } ?? .noneSelected
+        let handoff = MirrorHandoff(selection: handoffSelection, quality: mirrorQuality)
+        AppGroupHandoff.writeHandoff(handoff, to: defaults)
     }
 
     private func applySelection(_ device: DiscoveredDevice?) async {
