@@ -153,7 +153,11 @@ public final class CastAppState: ObservableObject {
         Task {
             await discoveryEngine.setOnDevicesChanged { [weak self] devs in
                 Task { @MainActor [weak self] in
-                    self?.discoveredDevices = devs
+                    guard let self = self else { return }
+                    self.discoveredDevices = devs
+                    if !devs.isEmpty, let err = self.errorMessage, err.hasPrefix("Discovery failed") {
+                        self.errorMessage = nil
+                    }
                 }
             }
             await discoveryEngine.setOnDiscoveryError { [weak self] error in
@@ -173,11 +177,18 @@ public final class CastAppState: ObservableObject {
 
     public func refreshDevices() {
         self.isScanning = true
+        if let err = self.errorMessage, err.hasPrefix("Discovery failed") {
+            self.errorMessage = nil
+        }
         Task {
             defer { self.isScanning = false }
             await discoveryEngine.setOnDevicesChanged { [weak self] devs in
                 Task { @MainActor [weak self] in
-                    self?.discoveredDevices = devs
+                    guard let self = self else { return }
+                    self.discoveredDevices = devs
+                    if !devs.isEmpty, let err = self.errorMessage, err.hasPrefix("Discovery failed") {
+                        self.errorMessage = nil
+                    }
                 }
             }
             await discoveryEngine.setOnDiscoveryError { [weak self] error in

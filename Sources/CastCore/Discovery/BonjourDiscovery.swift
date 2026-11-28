@@ -20,6 +20,16 @@ public enum BonjourDiscoveryError: Error, Equatable, Sendable {
     }
 }
 
+public enum BonjourErrorClassifier {
+    public static func isDefunctConnection(errorDescription: String) -> Bool {
+        return errorDescription.contains("-65569") || errorDescription.contains("DefunctConnection")
+    }
+
+    public static func isPermissionDenied(errorDescription: String) -> Bool {
+        return errorDescription.contains("EPERM") || errorDescription.contains("EACCES") || errorDescription.contains("Permission denied")
+    }
+}
+
 public final class BonjourDeduplicator: @unchecked Sendable {
     private let lock = NSLock()
     private var deviceIDsByKey: [String: String] = [:]
@@ -163,6 +173,8 @@ public final class DefaultBonjourDiscoveryProvider: BonjourDiscoveryProviding, @
     private var onErrorHandler: (@Sendable (BonjourDiscoveryError) -> Void)?
     private let deduplicator = BonjourDeduplicator()
     private var resolvingConnections: [String: NWConnection] = [:]
+    private var isBrowsing: Bool = false
+    private var restartWorkItem: DispatchWorkItem?
 
     public init() {}
 
@@ -172,6 +184,9 @@ public final class DefaultBonjourDiscoveryProvider: BonjourDiscoveryProviding, @
         onError: (@Sendable (BonjourDiscoveryError) -> Void)? = nil
     ) {
         lock.lock()
+        self.isBrowsing = true
+        self.restartWorkItem?.cancel()
+        self.restartWorkItem = nil
         self.onDeviceFoundHandler = onDeviceFound
         self.onDeviceRemovedHandler = onDeviceRemoved
         self.onErrorHandler = onError
@@ -200,8 +215,51 @@ public final class DefaultBonjourDiscoveryProvider: BonjourDiscoveryProviding, @
             case .ready:
                 break
             case .failed(let error):
+                let isDefunct: Bool
+                if case .dns(let code) = error, code == -65569 {
+                    isDefunct = true
+                } else if BonjourErrorClassifier.isDefunctConnection(errorDescription: error.localizedDescription) {
+                    isDefunct = true
+                } else {
+                    isDefunct = false
+                }
+
+                if isDefunct {
+                    self.lock.lock()
+                    guard self.isBrowsing else {
+                        self.lock.unlock()
+                        return
+                    }
+                    let onFound = self.onDeviceFoundHandler
+                    let onRemoved = self.onDeviceRemovedHandler
+                    let onError = self.onErrorHandler
+                    self.lock.unlock()
+
+                    newBrowser.cancel()
+
+                    let workItem = DispatchWorkItem { [weak self] in
+                        guard let self = self else { return }
+                        self.lock.lock()
+                        let stillBrowsing = self.isBrowsing
+                        self.lock.unlock()
+                        if stillBrowsing, let onFound = onFound, let onRemoved = onRemoved {
+                            self.startBrowsing(onDeviceFound: onFound, onDeviceRemoved: onRemoved, onError: onError)
+                        }
+                    }
+
+                    self.lock.lock()
+                    self.restartWorkItem?.cancel()
+                    self.restartWorkItem = workItem
+                    self.lock.unlock()
+
+                    self.queue.asyncAfter(deadline: .now() + 1.0, execute: workItem)
+                    return
+                }
+
                 let bonjourError: BonjourDiscoveryError
                 if case .posix(let code) = error, code == .EPERM || code == .EACCES {
+                    bonjourError = .permissionDenied("Local network access denied: \(error.localizedDescription)")
+                } else if BonjourErrorClassifier.isPermissionDenied(errorDescription: error.localizedDescription) {
                     bonjourError = .permissionDenied("Local network access denied: \(error.localizedDescription)")
                 } else {
                     bonjourError = .browserFailed(error.localizedDescription)
@@ -237,6 +295,9 @@ public final class DefaultBonjourDiscoveryProvider: BonjourDiscoveryProviding, @
 
     public func stopBrowsing() {
         lock.lock()
+        self.isBrowsing = false
+        self.restartWorkItem?.cancel()
+        self.restartWorkItem = nil
         let oldBrowser = self.browser
         self.browser = nil
         self.onDeviceFoundHandler = nil

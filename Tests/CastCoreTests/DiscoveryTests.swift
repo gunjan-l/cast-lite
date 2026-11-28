@@ -354,6 +354,26 @@ final class DiscoveryTests: XCTestCase {
         await engine.stopDiscovery()
     }
 
+    func testBonjourErrorClassifierDetectsDefunctConnection() {
+        let errStr1 = "The operation couldn't be completed. (Network.NWError error -65569 - DefunctConnection)"
+        let errStr2 = "kDNSServiceErr_DefunctConnection: daemon connection lost (-65569)"
+        let unrelated = "Connection reset by peer"
+
+        XCTAssertTrue(BonjourErrorClassifier.isDefunctConnection(errorDescription: errStr1))
+        XCTAssertTrue(BonjourErrorClassifier.isDefunctConnection(errorDescription: errStr2))
+        XCTAssertFalse(BonjourErrorClassifier.isDefunctConnection(errorDescription: unrelated))
+    }
+
+    func testBonjourErrorClassifierDetectsPermissionDenied() {
+        let perr1 = "Local network access denied: EPERM"
+        let perr2 = "POSIXError: EACCES"
+        let unrelated = "Timeout connecting to host"
+
+        XCTAssertTrue(BonjourErrorClassifier.isPermissionDenied(errorDescription: perr1))
+        XCTAssertTrue(BonjourErrorClassifier.isPermissionDenied(errorDescription: perr2))
+        XCTAssertFalse(BonjourErrorClassifier.isPermissionDenied(errorDescription: unrelated))
+    }
+
     /* Non-Chromecast IPv6 DLNA URL formatting test commented out per single-goal requirement
     func testDiscoveredDeviceIPv6URLFormatting() { ... }
     */

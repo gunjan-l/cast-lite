@@ -7,6 +7,7 @@ import UIKit
 
 @MainActor
 public struct MirrorView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject public var appState: CastAppState
     @State private var showSettings = false
     @State private var showPermissionModal = false
@@ -107,6 +108,11 @@ public struct MirrorView: View {
         .onAppear {
             appState.startDiscovery()
             lastAnnouncedInput = statusInput
+        }
+        .onChange(of: scenePhase) { newPhase in
+            if newPhase == .active {
+                appState.refreshDevices()
+            }
         }
         // Start is the system broadcast picker, which gives no callback. The
         // streaming flag flipping is the observable moment mirroring starts or
