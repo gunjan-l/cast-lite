@@ -1,6 +1,6 @@
 import Foundation
 
-public enum DeviceType: Hashable, Sendable, Equatable {
+public enum DeviceType: Hashable, Sendable, Equatable, Codable {
     case chromecast
     /* Non-Chromecast device types commented out per single-goal requirement:
     case roku
@@ -39,7 +39,7 @@ public enum DeviceType: Hashable, Sendable, Equatable {
     }
 }
 
-public struct DiscoveredDevice: Identifiable, Hashable, Sendable, Equatable {
+public struct DiscoveredDevice: Identifiable, Hashable, Sendable, Equatable, Codable {
     public let id: String
     public var name: String
     public let type: DeviceType

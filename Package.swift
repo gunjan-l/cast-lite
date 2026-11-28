@@ -21,6 +21,7 @@ let package = Package(
     ],
     products: [
         .library(name: "CastCore", targets: ["CastCore"]),
+        .library(name: "CastLiteBroadcastExtension", targets: ["CastLiteBroadcastExtension"]),
         .executable(name: "CastLiteServer", targets: ["CastLiteServer"]),
         .executable(name: "CastLiteHarness", targets: ["CastLiteHarness"])
     ],
@@ -30,6 +31,12 @@ let package = Package(
             name: "CastCore",
             dependencies: castCoreDependencies,
             path: "Sources/CastCore"
+        ),
+        .target(
+            name: "CastLiteBroadcastExtension",
+            dependencies: ["CastCore"],
+            path: "Sources/CastLiteBroadcastExtension",
+            exclude: ["Info.plist"]
         ),
         .executableTarget(
             name: "CastLiteServer",
@@ -43,7 +50,7 @@ let package = Package(
         ),
         .testTarget(
             name: "CastCoreTests",
-            dependencies: ["CastCore"],
+            dependencies: ["CastCore", "CastLiteBroadcastExtension"],
             path: "Tests/CastCoreTests"
         )
     ]

@@ -1,13 +1,13 @@
 import Foundation
 
-public enum MirrorQuality: String, Sendable, Equatable {
+public enum MirrorQuality: String, Sendable, Equatable, Codable {
     case high
     case lowBandwidth = "low-bandwidth"
 }
 
 /// What the app wrote before the broadcast: a TV or "none", plus the quality mode.
-public struct MirrorHandoff: Sendable, Equatable {
-    public enum Selection: Sendable, Equatable {
+public struct MirrorHandoff: Sendable, Equatable, Codable {
+    public enum Selection: Sendable, Equatable, Codable {
         case device(DiscoveredDevice)
         case noneSelected
     }

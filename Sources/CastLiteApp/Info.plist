@@ -18,5 +18,9 @@
     <array>
         <string>_googlecast._tcp</string>
     </array>
+    <key>ALTAppGroups</key>
+    <array>
+        <string>group.com.castlite</string>
+    </array>
 </dict>
 </plist>
