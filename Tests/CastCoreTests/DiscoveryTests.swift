@@ -227,6 +227,133 @@ final class DiscoveryTests: XCTestCase {
         await engine.stopDiscovery()
     }
 
+    func testBonjourDeduplicatorDeduplicatesSameDeviceIdAcrossEndpoints() {
+        let deduplicator = BonjourDeduplicator()
+        let tv1 = DiscoveredDevice(
+            id: "chromecast-tv-uuid-1234",
+            name: "Living Room TV",
+            type: .chromecast,
+            ipAddress: "192.168.1.50",
+            port: 8009
+        )
+        let (added1, isNew1) = deduplicator.addOrUpdate(key: "endpoint-wifi", device: tv1)
+        XCTAssertTrue(isNew1)
+        XCTAssertEqual(added1.name, "Living Room TV")
+        XCTAssertEqual(deduplicator.activeDeviceCount, 1)
+
+        // Same TV announced over another interface/endpoint key with same device id
+        let tv1Ethernet = DiscoveredDevice(
+            id: "chromecast-tv-uuid-1234",
+            name: "Living Room TV",
+            type: .chromecast,
+            ipAddress: "192.168.1.51",
+            port: 8009
+        )
+        let (added2, isNew2) = deduplicator.addOrUpdate(key: "endpoint-eth", device: tv1Ethernet)
+        XCTAssertFalse(isNew2)
+        XCTAssertEqual(added2.id, "chromecast-tv-uuid-1234")
+        XCTAssertEqual(deduplicator.activeDeviceCount, 1)
+        XCTAssertEqual(deduplicator.activeDevices.count, 1)
+    }
+
+    func testBonjourDeduplicatorDisappearanceWhenAllEndpointsRemoved() {
+        let deduplicator = BonjourDeduplicator()
+        let tv = DiscoveredDevice(
+            id: "chromecast-tv-uuid-1234",
+            name: "Living Room TV",
+            type: .chromecast,
+            ipAddress: "192.168.1.50",
+            port: 8009
+        )
+        _ = deduplicator.addOrUpdate(key: "endpoint-wifi", device: tv)
+        _ = deduplicator.addOrUpdate(key: "endpoint-eth", device: tv)
+        XCTAssertEqual(deduplicator.activeDeviceCount, 1)
+
+        // Removing one endpoint should not trigger device removal because TV is still on Wi-Fi
+        let removed1 = deduplicator.remove(key: "endpoint-eth")
+        XCTAssertNil(removed1)
+        XCTAssertEqual(deduplicator.activeDeviceCount, 1)
+
+        // Removing the last endpoint triggers device disappearance
+        let removed2 = deduplicator.remove(key: "endpoint-wifi")
+        XCTAssertEqual(removed2, "chromecast-tv-uuid-1234")
+        XCTAssertEqual(deduplicator.activeDeviceCount, 0)
+        XCTAssertTrue(deduplicator.activeDevices.isEmpty)
+    }
+
+    func testMDNSChromecastParsingWithTXTRecordFriendlyNameAndID() {
+        var rawData = Data()
+        let item1 = "fn=Bedroom TV"
+        rawData.append(UInt8(item1.utf8.count))
+        rawData.append(Data(item1.utf8))
+
+        let item2 = "id=b43d234a"
+        rawData.append(UInt8(item2.utf8.count))
+        rawData.append(Data(item2.utf8))
+
+        let item3 = "md=Chromecast Ultra"
+        rawData.append(UInt8(item3.utf8.count))
+        rawData.append(Data(item3.utf8))
+
+        let device = MDNSParser.parseChromecast(name: "Chromecast-dev", ipAddress: "192.168.1.80", port: 8009, txtData: rawData)
+        XCTAssertEqual(device.id, "chromecast-b43d234a")
+        XCTAssertEqual(device.name, "Bedroom TV")
+        XCTAssertEqual(device.ipAddress, "192.168.1.80")
+        XCTAssertEqual(device.port, 8009)
+        XCTAssertEqual(device.type, DeviceType.chromecast)
+    }
+
+    func testDiscoveryEngineDeduplicatesChromecastByDeviceId() async {
+        let engine = DiscoveryEngine(offlineTimeout: 60.0)
+        let tvA = DiscoveredDevice(
+            id: "chromecast-unique-id",
+            name: "Living Room TV",
+            type: .chromecast,
+            ipAddress: "192.168.1.50",
+            port: 8009
+        )
+        let tvB = DiscoveredDevice(
+            id: "chromecast-unique-id",
+            name: "Living Room TV (Updated)",
+            type: .chromecast,
+            ipAddress: "192.168.1.50",
+            port: 8009
+        )
+
+        await engine.addOrUpdateDevice(tvA)
+        var devices = await engine.devices
+        XCTAssertEqual(devices.count, 1)
+        XCTAssertEqual(devices.first?.name, "Living Room TV")
+
+        // Re-adding with same id updates existing device, no duplicate
+        await engine.addOrUpdateDevice(tvB)
+        devices = await engine.devices
+        XCTAssertEqual(devices.count, 1)
+        XCTAssertEqual(devices.first?.name, "Living Room TV (Updated)")
+    }
+
+    func testDiscoveryEngineHandlesBonjourErrorAndGuidance() async {
+        let mockBonjour = MockBonjourDiscoveryProvider()
+        let engine = DiscoveryEngine(bonjourProvider: mockBonjour)
+
+        let expectation = expectation(description: "Bonjour error received with privacy guidance")
+        await engine.setOnDiscoveryError { error in
+            if case .permissionDenied = error {
+                XCTAssertTrue(error.guidance.contains("Local Network"))
+                expectation.fulfill()
+            }
+        }
+
+        await engine.startDiscovery()
+        mockBonjour.simulateError(.permissionDenied("Local network access denied"))
+
+        await fulfillment(of: [expectation], timeout: 2.0)
+        let lastError = await engine.lastDiscoveryError
+        XCTAssertEqual(lastError, BonjourDiscoveryError.permissionDenied("Local network access denied"))
+
+        await engine.stopDiscovery()
+    }
+
     /* Non-Chromecast IPv6 DLNA URL formatting test commented out per single-goal requirement
     func testDiscoveredDeviceIPv6URLFormatting() { ... }
     */

@@ -26,6 +26,7 @@ public final class CastAppState: ObservableObject {
     @Published public var discoveredDevices: [DiscoveredDevice] = []
     @Published public var isScanning: Bool = false
     @Published public var isReconnecting: Bool = false
+    @Published public var localNetworkPermissionDenied: Bool = false
 
     public init(
         coordinator: CastSessionCoordinator = CastSessionCoordinator(),
@@ -125,6 +126,15 @@ public final class CastAppState: ObservableObject {
                     self?.discoveredDevices = devs
                 }
             }
+            await discoveryEngine.setOnDiscoveryError { [weak self] error in
+                Task { @MainActor [weak self] in
+                    guard let self = self else { return }
+                    if case .permissionDenied = error {
+                        self.localNetworkPermissionDenied = true
+                    }
+                    self.errorMessage = error.guidance
+                }
+            }
             await discoveryEngine.startDiscovery()
             let devs = await discoveryEngine.devices
             self.discoveredDevices = devs
@@ -138,6 +148,15 @@ public final class CastAppState: ObservableObject {
             await discoveryEngine.setOnDevicesChanged { [weak self] devs in
                 Task { @MainActor [weak self] in
                     self?.discoveredDevices = devs
+                }
+            }
+            await discoveryEngine.setOnDiscoveryError { [weak self] error in
+                Task { @MainActor [weak self] in
+                    guard let self = self else { return }
+                    if case .permissionDenied = error {
+                        self.localNetworkPermissionDenied = true
+                    }
+                    self.errorMessage = error.guidance
                 }
             }
             await discoveryEngine.restartDiscovery()
