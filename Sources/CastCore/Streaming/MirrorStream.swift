@@ -140,13 +140,13 @@ public final class MirrorStream: @unchecked Sendable {
     }
 }
 
-enum MirrorViewerPage {
-    static let hlsJS: Data = {
+public enum MirrorViewerPage: Sendable {
+    public static let hlsJS: Data = {
         let source = BundledHLSJS.source
         return Data(bytes: source.utf8Start, count: source.utf8CodeUnitCount)
     }()
 
-    static let html = """
+    public static let html: String = """
     <!DOCTYPE html>
     <html lang="en">
     <head>
@@ -170,19 +170,51 @@ enum MirrorViewerPage {
       var status = document.getElementById("status");
       function show() { status.style.display = "none"; video.style.display = "block"; }
       function waitThenStart() {
-        fetch(src, { cache: "no-store" }).then(function (r) {
-          if (r.ok) { start(); } else { setTimeout(waitThenStart, 1000); }
+        fetch("/stream.m3u8", { cache: "no-store" }).then(function (r) {
+          if (r.ok) { src = "/stream.m3u8"; start(); }
+          else {
+            fetch("/playlist.m3u8", { cache: "no-store" }).then(function (r2) {
+              if (r2.ok) { src = "/playlist.m3u8"; start(); }
+              else { setTimeout(waitThenStart, 1000); }
+            }).catch(function () { setTimeout(waitThenStart, 1000); });
+          }
         }).catch(function () { setTimeout(waitThenStart, 1000); });
       }
       function start() {
         if (window.Hls && Hls.isSupported()) {
-          var hls = new Hls({ liveSyncDurationCount: 3 });
+          var hls = new Hls({
+            liveSyncDurationCount: 3,
+            enableWorker: true,
+            lowLatencyMode: true
+          });
           hls.loadSource(src);
           hls.attachMedia(video);
-          hls.on(Hls.Events.MANIFEST_PARSED, function () { show(); video.play(); });
+          hls.on(Hls.Events.MANIFEST_PARSED, function () {
+            show();
+            video.play().catch(function(e) { console.warn(e); });
+          });
+          hls.on(Hls.Events.ERROR, function (event, data) {
+            if (data.fatal) {
+              switch (data.type) {
+                case Hls.ErrorTypes.NETWORK_ERROR:
+                  hls.startLoad();
+                  break;
+                case Hls.ErrorTypes.MEDIA_ERROR:
+                  hls.recoverMediaError();
+                  break;
+                default:
+                  hls.destroy();
+                  setTimeout(waitThenStart, 1000);
+                  break;
+              }
+            }
+          });
         } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
           video.src = src;
-          video.addEventListener("loadedmetadata", function () { show(); video.play(); });
+          video.addEventListener("loadedmetadata", function () {
+            show();
+            video.play().catch(function(e) { console.warn(e); });
+          });
         } else {
           status.textContent = "This browser cannot play HLS.";
         }

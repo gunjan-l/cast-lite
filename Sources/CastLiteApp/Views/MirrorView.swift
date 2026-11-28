@@ -35,7 +35,8 @@ public struct MirrorView: View {
             isReconnecting: appState.isReconnecting,
             selectedDeviceName: appState.selectedDevice?.name,
             errorMessage: appState.errorMessage,
-            localNetworkDeclined: localNetworkDeclined || appState.localNetworkPermissionDenied
+            localNetworkDeclined: localNetworkDeclined || appState.localNetworkPermissionDenied,
+            viewerURL: appState.viewerURL.isEmpty ? nil : appState.viewerURL
         )
     }
 
@@ -47,12 +48,10 @@ public struct MirrorView: View {
                 statusSection
                 Section {
                     tvRow
-                    /* Browser streaming link commented out per single-goal requirement (Chromecast TV mirror only)
-                    if appState.isStreaming && !appState.streamURL.isEmpty {
-                        LabeledContent("Open in a browser", value: appState.streamURL)
-                            .textSelection(.disabled)
+                    if appState.isStreaming, let viewerURL = (!appState.viewerURL.isEmpty ? appState.viewerURL : (appState.streamURL.isEmpty ? nil : appState.streamURL.replacingOccurrences(of: "/stream.m3u8", with: "/view").replacingOccurrences(of: "/playlist.m3u8", with: "/view"))) {
+                        LabeledContent("Browser Viewer", value: viewerURL)
+                            .textSelection(.enabled)
                     }
-                    */
                 }
             }
             .safeAreaInset(edge: .bottom) { broadcastBar }
@@ -156,6 +155,12 @@ public struct MirrorView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+                if let viewerURL = status.viewerURL {
+                    Text(viewerURL)
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(.tint)
+                        .textSelection(.enabled)
+                }
                 if let errorText = status.errorText {
                     Label(errorText, systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote)
@@ -207,13 +212,12 @@ public struct MirrorView: View {
                 .frame(width: 44, height: 44)
                 .accessibilityLabel("Start or stop mirroring")
                 .accessibilityHint(appState.selectedDevice == nil
-                    ? "Choose a TV first"
+                    ? "Opens the system screen broadcast sheet for browser streaming"
                     : "Opens the system screen broadcast sheet")
         }
         .padding()
         .frame(maxWidth: .infinity)
         .background(.bar)
-        .disabled(appState.selectedDevice == nil)
     }
 }
 

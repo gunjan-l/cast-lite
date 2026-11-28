@@ -1,6 +1,18 @@
 // swift-tools-version: 5.10
 import PackageDescription
 
+var packageDependencies: [Package.Dependency] = []
+var castCoreDependencies: [Target.Dependency] = []
+
+#if canImport(Darwin)
+packageDependencies.append(
+    .package(url: "https://github.com/HaishinKit/HaishinKit.swift", from: "1.9.0")
+)
+castCoreDependencies.append(
+    .product(name: "HaishinKit", package: "HaishinKit.swift")
+)
+#endif
+
 let package = Package(
     name: "CastLite",
     platforms: [
@@ -12,11 +24,11 @@ let package = Package(
         .executable(name: "CastLiteServer", targets: ["CastLiteServer"]),
         .executable(name: "CastLiteHarness", targets: ["CastLiteHarness"])
     ],
-    dependencies: [],
+    dependencies: packageDependencies,
     targets: [
         .target(
             name: "CastCore",
-            dependencies: [],
+            dependencies: castCoreDependencies,
             path: "Sources/CastCore"
         ),
         .executableTarget(

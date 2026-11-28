@@ -84,6 +84,24 @@ final class StatusPresentationTests: XCTestCase {
             XCTAssertTrue(model.title.localizedCaseInsensitiveContains("TV"), "state \(state)")
         }
     }
+
+    func testStreamingBrowserOnlyExposesViewerURLInStatusPresentation() {
+        var inp = input(.streaming, tv: nil)
+        inp.viewerURL = "http://192.168.1.50:8080/view"
+        let model = status(inp)
+        XCTAssertEqual(model.title, "Browser Mirroring")
+        XCTAssertTrue(model.subtitle.contains("http://192.168.1.50:8080/view"))
+        XCTAssertEqual(model.viewerURL, "http://192.168.1.50:8080/view")
+    }
+
+    func testStreamingToTVExposesViewerURLInStatusPresentation() {
+        var inp = input(.streaming, tv: "Living Room TV")
+        inp.viewerURL = "http://192.168.1.50:8080/view"
+        let model = status(inp)
+        XCTAssertEqual(model.title, "Mirroring")
+        XCTAssertTrue(model.subtitle.contains("Living Room TV"))
+        XCTAssertEqual(model.viewerURL, "http://192.168.1.50:8080/view")
+    }
 }
 
 private extension StatusInput {
@@ -134,6 +152,13 @@ final class StatusAnnouncementTests: XCTestCase {
 
     func testSameErrorIsNotAnnouncedTwice() {
         XCTAssertNil(StatusAnnouncement.text(from: model(.error("x")), to: model(.error("x"))))
+    }
+
+    func testBrowserOnlyMirroringAnnouncement() {
+        var newModel = model(.streaming, tv: nil)
+        newModel.viewerURL = "http://192.168.1.50:8080/view"
+        let text = StatusAnnouncement.text(from: model(.disconnected, tv: nil), to: newModel)
+        XCTAssertEqual(text, "Mirroring started. Open http://192.168.1.50:8080/view in your browser.")
     }
 }
 
