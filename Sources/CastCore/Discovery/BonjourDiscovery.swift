@@ -195,6 +195,8 @@ public final class DefaultBonjourDiscoveryProvider: BonjourDiscoveryProviding, @
         newBrowser.stateUpdateHandler = { [weak self] state in
             guard let self = self else { return }
             switch state {
+            case .setup:
+                break
             case .ready:
                 break
             case .failed(let error):
@@ -307,7 +309,7 @@ public final class DefaultBonjourDiscoveryProvider: BonjourDiscoveryProviding, @
         let deviceID = rawDeviceID.hasPrefix("chromecast-") ? rawDeviceID : "chromecast-\(rawDeviceID)"
 
         if case let .hostPort(host, port) = endpoint {
-            var ipString = host.description
+            var ipString = "\(host)"
             if let percentIdx = ipString.firstIndex(of: "%") {
                 ipString = String(ipString[..<percentIdx])
             }
@@ -343,7 +345,7 @@ public final class DefaultBonjourDiscoveryProvider: BonjourDiscoveryProviding, @
             case .ready:
                 if let remoteEndpoint = connection.currentPath?.remoteEndpoint,
                    case let .hostPort(host, port) = remoteEndpoint {
-                    var ipString = host.description
+                    var ipString = "\(host)"
                     if let percentIdx = ipString.firstIndex(of: "%") {
                         ipString = String(ipString[..<percentIdx])
                     }
