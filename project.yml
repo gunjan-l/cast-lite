@@ -24,7 +24,7 @@ targets:
   CastLite:
     type: application
     platform: iOS
-    bundleId: com.castlite.app
+    bundleId: com.castlite.CastLite
     scheme:
       testTargets:
         - CastLiteAppTests
@@ -38,6 +38,7 @@ targets:
       path: Sources/CastLiteApp/Info.plist
       properties:
         CFBundleDisplayName: "Cast-Lite"
+        CFBundleIdentifier: "com.castlite.CastLite"
         CFBundleShortVersionString: "1.0.0"
         CFBundleVersion: "1"
         UILaunchScreen: {}
@@ -71,7 +72,7 @@ targets:
   CastLiteBroadcastExtension:
     type: app-extension
     platform: iOS
-    bundleId: com.castlite.app.broadcast
+    bundleId: com.castlite.CastLite.broadcast
     scheme: {}
     sources:
       - path: Sources/CastLiteBroadcastExtension
@@ -81,6 +82,7 @@ targets:
       path: Sources/CastLiteBroadcastExtension/Info.plist
       properties:
         CFBundleDisplayName: "Cast-Lite Broadcast"
+        CFBundleIdentifier: "com.castlite.CastLite.broadcast"
         CFBundleShortVersionString: "1.0.0"
         CFBundleVersion: "1"
         NSLocalNetworkUsageDescription: "Cast-Lite requires local network access to discover Smart TVs and stream media over Wi-Fi."

@@ -230,7 +230,7 @@ public struct MirrorView: View {
                 .font(.headline)
                 .accessibilityHidden(true)
             Spacer()
-            BroadcastPickerView(preferredExtension: "com.castlite.app.broadcast")
+            BroadcastPickerView(preferredExtension: Bundle.main.bundleIdentifier.map { "\($0).broadcast" } ?? "com.castlite.CastLite.broadcast")
                 .frame(width: 44, height: 44)
                 .accessibilityLabel("Start or stop mirroring")
                 .accessibilityHint(appState.selectedDevice == nil

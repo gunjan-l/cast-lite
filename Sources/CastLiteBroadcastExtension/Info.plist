@@ -5,7 +5,7 @@
     <key>CFBundleDisplayName</key>
     <string>Cast-Lite Broadcast</string>
     <key>CFBundleIdentifier</key>
-    <string>com.castlite.app.broadcast</string>
+    <string>com.castlite.CastLite.broadcast</string>
     <key>CFBundleShortVersionString</key>
     <string>1.0.0</string>
     <key>CFBundleVersion</key>
