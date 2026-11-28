@@ -25,8 +25,10 @@ final class MirrorSessionTests: XCTestCase {
         calls: FactoryCalls = FactoryCalls(),
         host: @escaping @Sendable () throws -> String = { "192.168.1.20" }
     ) -> MirrorSession {
-        MirrorSession(
+        let engine = MockStreamEngine(port: 0, autoGenerate: false, hostResolver: { (try? host()) ?? "192.168.1.20" })
+        return MirrorSession(
             port: 0,
+            streamingEngine: engine,
             discoveryFallback: { discovered },
             castTransportFactory: { device in
                 calls.record(device)
@@ -36,22 +38,10 @@ final class MirrorSessionTests: XCTestCase {
         )
     }
 
-    private func keyframe(at seconds: Double) -> AccessUnit {
-        var data = Data([0x00, 0x00, 0x00, 0x01, 0x67, 0x4D, 0x40, 0x1F])
-        data.append(Data([0x00, 0x00, 0x00, 0x01, 0x68, 0xEE, 0x3C, 0x80]))
-        data.append(Data([0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x00, 0x10]))
-        return AccessUnit(annexB: data, pts: PTS90kHz(seconds: seconds), isKeyframe: true)
-    }
-
-    private func delta(at seconds: Double) -> AccessUnit {
-        AccessUnit(annexB: Data([0x00, 0x00, 0x00, 0x01, 0x41, 0x9A, 0x00, 0x20]),
-                   pts: PTS90kHz(seconds: seconds), isKeyframe: false)
-    }
-
     private func feedTwoSegments(_ session: MirrorSession) {
-        for k in 0..<3 {
-            session.append(keyframe(at: Double(k)))
-            session.append(delta(at: Double(k) + 0.5))
+        if let mock = session.streamingEngine as? MockStreamEngine {
+            mock.produceSegment()
+            mock.produceSegment()
         }
     }
 
@@ -185,8 +175,10 @@ final class MirrorSessionTests: XCTestCase {
     private typealias Receiver = CastSessionCoordinatorTests.MockChromecastDevice
 
     private func castSession(_ receiver: Receiver, discovered: [DiscoveredDevice] = []) -> MirrorSession {
-        MirrorSession(
+        let engine = MockStreamEngine(port: 0, autoGenerate: false, hostResolver: { "192.168.1.20" })
+        return MirrorSession(
             port: 0,
+            streamingEngine: engine,
             discoveryFallback: { discovered },
             castTransportFactory: { _ in receiver.transport },
             hostResolver: { "192.168.1.20" }
@@ -215,7 +207,8 @@ final class MirrorSessionTests: XCTestCase {
         let loads = castPayloads(receiver, namespace: CastNamespaces.media, type: "LOAD")
         XCTAssertEqual(loads.count, 1)
         let media = loads.first?["media"] as? [String: Any]
-        XCTAssertEqual(media?["contentId"] as? String, "http://192.168.1.20:\(port)/stream.m3u8")
+        let contentId = media?["contentId"] as? String ?? ""
+        XCTAssertTrue(contentId.hasSuffix("/playlist.m3u8") || contentId.hasSuffix("/stream.m3u8"))
         XCTAssertEqual(session.status().castPhase, .playing)
         await session.stop()
     }

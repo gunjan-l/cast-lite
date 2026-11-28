@@ -28,13 +28,15 @@ public final class MockStreamEngine: LiveStreamingEngine, @unchecked Sendable {
     private let hostResolver: @Sendable () -> String?
 
     private let server: HTTPServer
-    private let packetizer = MPEGTSPacketizer()
     private let lock = NSLock()
 
     private var running = false
     private var stopped = false
     private var boundPortInternal: UInt16 = 0
     private var completedSegmentCount = 0
+    private var patContinuityCounter: UInt8 = 0
+    private var pmtContinuityCounter: UInt8 = 0
+    private var videoContinuityCounter: UInt8 = 0
     private var window: [Segment] = []
     private var debugProvider: (@Sendable () -> Data)?
     private var generationTask: Task<Void, Never>?
@@ -283,24 +285,125 @@ public final class MockStreamEngine: LiveStreamingEngine, @unchecked Sendable {
     }
 
     private func generateSyntheticTSData(sequenceNumber: Int) -> Data {
-        var data = packetizer.generatePAT()
-        data.append(packetizer.generatePMT())
-
-        // H.264 SPS, PPS, and IDR slice header for synthetic keyframe
-        let sps = Data([0x00, 0x00, 0x00, 0x01, 0x67, 0x4D, 0x40, 0x1F])
-        let pps = Data([0x00, 0x00, 0x00, 0x01, 0x68, 0xEE, 0x3C, 0x80])
-        var naluData = sps
-        naluData.append(pps)
-        naluData.append(Data([0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x00, 0x10]))
-
-        let pts = PTS90kHz(seconds: Double(sequenceNumber) * segmentDuration)
-        let unit = AccessUnit(annexB: naluData, pts: pts, isKeyframe: true)
-
-        for packet in packetizer.packetizeVideo(unit) {
-            data.append(packet)
-        }
-
+        var data = generatePATPacket()
+        data.append(generatePMTPacket())
+        data.append(generateVideoPacket(sequenceNumber: sequenceNumber))
         return data
+    }
+
+    private func generatePATPacket() -> Data {
+        var packet = Data(repeating: 0xFF, count: 188)
+        packet[0] = 0x47
+        packet[1] = 0x40
+        packet[2] = 0x00
+        packet[3] = 0x10 | (patContinuityCounter & 0x0F)
+        patContinuityCounter = (patContinuityCounter + 1) & 0x0F
+        packet[4] = 0x00
+
+        var patTable = Data([
+            0x00,
+            0xB0, 0x0D,
+            0x00, 0x01,
+            0xC1,
+            0x00, 0x00,
+            0x00, 0x01,
+            0xF0, 0x00
+        ])
+        var crcBE = Self.crc32(patTable).bigEndian
+        patTable.append(Data(bytes: &crcBE, count: 4))
+
+        packet.replaceSubrange(5..<(5 + patTable.count), with: patTable)
+        return packet
+    }
+
+    private func generatePMTPacket() -> Data {
+        var packet = Data(repeating: 0xFF, count: 188)
+        packet[0] = 0x47
+        packet[1] = 0x50
+        packet[2] = 0x00
+        packet[3] = 0x10 | (pmtContinuityCounter & 0x0F)
+        pmtContinuityCounter = (pmtContinuityCounter + 1) & 0x0F
+        packet[4] = 0x00
+
+        var pmtTable = Data([
+            0x02,
+            0xB0, 0x12,
+            0x00, 0x01,
+            0xC1,
+            0x00, 0x00,
+            0xE1, 0x00,
+            0xF0, 0x00,
+            0x1B,
+            0xE1, 0x00,
+            0xF0, 0x00
+        ])
+        var crcBE = Self.crc32(pmtTable).bigEndian
+        pmtTable.append(Data(bytes: &crcBE, count: 4))
+
+        packet.replaceSubrange(5..<(5 + pmtTable.count), with: pmtTable)
+        return packet
+    }
+
+    private func generateVideoPacket(sequenceNumber: Int) -> Data {
+        var packet = Data(repeating: 0xFF, count: 188)
+        packet[0] = 0x47
+        packet[1] = 0x41
+        packet[2] = 0x00
+        packet[3] = 0x30 | (videoContinuityCounter & 0x0F)
+        videoContinuityCounter = (videoContinuityCounter + 1) & 0x0F
+
+        packet[4] = 0x07
+        packet[5] = 0x50
+
+        let ticks = Int64((Double(sequenceNumber) * segmentDuration * 90_000).rounded())
+        let pcrTicks = max(0, ticks - 9_000)
+        let base = UInt64(bitPattern: pcrTicks) & 0x1_FFFF_FFFF
+        let pcrBytes: [UInt8] = [
+            UInt8((base >> 25) & 0xFF),
+            UInt8((base >> 17) & 0xFF),
+            UInt8((base >> 9) & 0xFF),
+            UInt8((base >> 1) & 0xFF),
+            UInt8(((base & 1) << 7) | 0x7E),
+            0x00
+        ]
+        packet.replaceSubrange(6..<12, with: pcrBytes)
+
+        let ptsVal = UInt64(bitPattern: ticks) & 0x1_FFFF_FFFF
+        let pesHeader: [UInt8] = [
+            0x00, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x80, 0x05,
+            0x21 | UInt8((ptsVal >> 29) & 0x0E),
+            UInt8((ptsVal >> 22) & 0xFF),
+            0x01 | UInt8((ptsVal >> 14) & 0xFE),
+            UInt8((ptsVal >> 7) & 0xFF),
+            0x01 | UInt8((ptsVal << 1) & 0xFE)
+        ]
+        packet.replaceSubrange(12..<(12 + pesHeader.count), with: pesHeader)
+
+        let nalPayload: [UInt8] = [
+            0x00, 0x00, 0x00, 0x01, 0x09, 0xF0,
+            0x00, 0x00, 0x00, 0x01, 0x67, 0x4D, 0x40, 0x1F,
+            0x00, 0x00, 0x00, 0x01, 0x68, 0xEE, 0x3C, 0x80,
+            0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x00, 0x10
+        ]
+        let nalStart = 12 + pesHeader.count
+        packet.replaceSubrange(nalStart..<(nalStart + nalPayload.count), with: nalPayload)
+
+        return packet
+    }
+
+    private static func crc32(_ data: Data) -> UInt32 {
+        var crc: UInt32 = 0xFFFFFFFF
+        for byte in data {
+            for bit in 0..<8 {
+                let bitVal = ((byte >> (7 - bit)) & 1) == 1
+                let c15 = ((crc >> 31) & 1) == 1
+                crc = crc << 1
+                if c15 != bitVal {
+                    crc ^= 0x04C11DB7
+                }
+            }
+        }
+        return crc
     }
 
     private func generatePlaylist() -> String? {
