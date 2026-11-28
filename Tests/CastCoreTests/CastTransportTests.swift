@@ -228,4 +228,49 @@ final class CastTransportTests: XCTestCase {
         XCTAssertTrue(received.isEmpty)
         XCTAssertFalse(transport.isConnected)
     }
+
+    func testCastTransportErrorCases() {
+        let timeoutError = CastTransportError.connectTimeout
+        let noSupportError = CastTransportError.deviceDoesNotSupportCast
+        XCTAssertNotEqual(timeoutError, noSupportError)
+    }
+
+    func testCastTransportErrorDeviceDoesNotSupportCastDetection() {
+        XCTAssertTrue(CastTransportError.isDeviceDoesNotSupportCast(description: "Connection refused"))
+        XCTAssertTrue(CastTransportError.isDeviceDoesNotSupportCast(description: "Connection refused (ECONNREFUSED)"))
+        XCTAssertTrue(CastTransportError.isDeviceDoesNotSupportCast(description: "No route to host"))
+        XCTAssertTrue(CastTransportError.isDeviceDoesNotSupportCast(description: "Host is down"))
+        XCTAssertTrue(CastTransportError.isDeviceDoesNotSupportCast(description: "EHOSTUNREACH"))
+        XCTAssertTrue(CastTransportError.isDeviceDoesNotSupportCast(description: "ENETUNREACH"))
+        XCTAssertFalse(CastTransportError.isDeviceDoesNotSupportCast(description: "TLS handshake failed"))
+        XCTAssertFalse(CastTransportError.isDeviceDoesNotSupportCast(description: "Permission denied"))
+    }
+
+    func testMockTransportThrowsDeviceDoesNotSupportCast() async {
+        let transport = MockCastTransport()
+        transport.shouldFailConnection = CastTransportError.deviceDoesNotSupportCast
+
+        do {
+            try await transport.connect(host: "192.168.1.100", port: 8009)
+            XCTFail("Expected connect to throw")
+        } catch let error as CastTransportError {
+            XCTAssertEqual(error, .deviceDoesNotSupportCast)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testMockTransportThrowsConnectTimeout() async {
+        let transport = MockCastTransport()
+        transport.shouldFailConnection = CastTransportError.connectTimeout
+
+        do {
+            try await transport.connect(host: "192.168.1.100", port: 8009)
+            XCTFail("Expected connect to throw")
+        } catch let error as CastTransportError {
+            XCTAssertEqual(error, .connectTimeout)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
 }

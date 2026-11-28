@@ -13,7 +13,12 @@ public final class NWConnectionCastTransport: CastTransport, @unchecked Sendable
     private var _isConnected: Bool = false
     private var _isReceiving: Bool = false
 
-    public init() {}
+    public static let defaultConnectTimeout: TimeInterval = 8.0
+    private let connectTimeout: TimeInterval
+
+    public init(connectTimeout: TimeInterval = NWConnectionCastTransport.defaultConnectTimeout) {
+        self.connectTimeout = connectTimeout
+    }
 
     public var isConnected: Bool {
         lock.lock()
@@ -22,6 +27,10 @@ public final class NWConnectionCastTransport: CastTransport, @unchecked Sendable
     }
 
     public func connect(host: String, port: UInt16) async throws {
+        try await connect(host: host, port: port, timeout: connectTimeout)
+    }
+
+    public func connect(host: String, port: UInt16, timeout: TimeInterval) async throws {
         lock.lock()
         if _isConnected || connection != nil {
             lock.unlock()
@@ -59,95 +68,147 @@ public final class NWConnectionCastTransport: CastTransport, @unchecked Sendable
         self.connection = nwConnection
         lock.unlock()
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let resumeLock = NSLock()
-            var resumed = false
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let resumeLock = NSLock()
+                var resumed = false
 
-            nwConnection.stateUpdateHandler = { [weak self, weak nwConnection] state in
-                guard let self = self else { return }
-                switch state {
-                case .ready:
-                    self.lock.lock()
-                    self._isConnected = true
-                    let shouldStartLoop = !self._isReceiving
-                    if shouldStartLoop {
-                        self._isReceiving = true
+                let timer = DispatchSource.makeTimerSource(queue: queue)
+                timer.schedule(deadline: .now() + timeout)
+                timer.setEventHandler { [weak self, weak nwConnection] in
+                    resumeLock.lock()
+                    guard !resumed else {
+                        resumeLock.unlock()
+                        return
                     }
+                    resumed = true
+                    resumeLock.unlock()
+
+                    guard let self = self else { return }
+                    self.lock.lock()
+                    self._isConnected = false
+                    self._isReceiving = false
+                    self.connection = nil
+                    let cont = self.streamContinuation
+                    self.streamContinuation = nil
+                    self.activeStream = nil
                     self.lock.unlock()
 
-                    resumeLock.lock()
-                    if !resumed {
+                    nwConnection?.cancel()
+                    cont?.finish(throwing: CastTransportError.connectTimeout)
+                    continuation.resume(throwing: CastTransportError.connectTimeout)
+                }
+                timer.resume()
+
+                nwConnection.stateUpdateHandler = { [weak self, weak nwConnection] state in
+                    guard let self = self else { return }
+                    switch state {
+                    case .ready:
+                        resumeLock.lock()
+                        guard !resumed else {
+                            resumeLock.unlock()
+                            return
+                        }
                         resumed = true
+                        timer.cancel()
+                        resumeLock.unlock()
+
+                        self.lock.lock()
+                        self._isConnected = true
+                        let shouldStartLoop = !self._isReceiving
+                        if shouldStartLoop {
+                            self._isReceiving = true
+                        }
+                        self.lock.unlock()
+
                         continuation.resume()
-                    }
-                    resumeLock.unlock()
 
-                    if shouldStartLoop {
-                        self.startReceiveLoop(nwConnection)
-                    }
+                        if shouldStartLoop {
+                            self.startReceiveLoop(nwConnection)
+                        }
 
-                case .failed(let error):
-                    self.lock.lock()
-                    self._isConnected = false
-                    self._isReceiving = false
-                    self.connection = nil
-                    let cont = self.streamContinuation
-                    self.streamContinuation = nil
-                    self.activeStream = nil
-                    self.lock.unlock()
-                    cont?.finish(throwing: error)
+                    case .failed(let error):
+                        resumeLock.lock()
+                        let alreadyResumed = resumed
+                        if !alreadyResumed {
+                            resumed = true
+                            timer.cancel()
+                        }
+                        resumeLock.unlock()
 
-                    resumeLock.lock()
-                    if !resumed {
-                        resumed = true
-                        continuation.resume(throwing: CastTransportError.connectionFailed(error.localizedDescription))
-                    }
-                    resumeLock.unlock()
-
-                case .cancelled:
-                    self.lock.lock()
-                    self._isConnected = false
-                    self._isReceiving = false
-                    self.connection = nil
-                    let cont = self.streamContinuation
-                    self.streamContinuation = nil
-                    self.activeStream = nil
-                    self.lock.unlock()
-                    cont?.finish()
-
-                    resumeLock.lock()
-                    if !resumed {
-                        resumed = true
-                        continuation.resume(throwing: CastTransportError.cancelled)
-                    }
-                    resumeLock.unlock()
-
-                case .waiting(let error):
-                    // NWConnection retries `.waiting` forever; missing Local Network permission lands here.
-                    resumeLock.lock()
-                    let shouldFail = !resumed
-                    if shouldFail { resumed = true }
-                    resumeLock.unlock()
-                    if shouldFail {
                         self.lock.lock()
                         self._isConnected = false
+                        self._isReceiving = false
+                        self.connection = nil
+                        let cont = self.streamContinuation
+                        self.streamContinuation = nil
+                        self.activeStream = nil
+                        self.lock.unlock()
+
+                        let transportError: CastTransportError
+                        if Self.isDeviceDoesNotSupportCast(error: error) {
+                            transportError = .deviceDoesNotSupportCast
+                        } else {
+                            transportError = .connectionFailed(error.localizedDescription)
+                        }
+
+                        cont?.finish(throwing: transportError)
+
+                        if !alreadyResumed {
+                            continuation.resume(throwing: transportError)
+                        }
+
+                    case .cancelled:
+                        resumeLock.lock()
+                        let alreadyResumed = resumed
+                        if !alreadyResumed {
+                            resumed = true
+                            timer.cancel()
+                        }
+                        resumeLock.unlock()
+
+                        self.lock.lock()
+                        self._isConnected = false
+                        self._isReceiving = false
                         self.connection = nil
                         let cont = self.streamContinuation
                         self.streamContinuation = nil
                         self.activeStream = nil
                         self.lock.unlock()
                         cont?.finish()
-                        nwConnection?.cancel()
-                        continuation.resume(throwing: CastTransportError.waiting(error.localizedDescription))
+
+                        if !alreadyResumed {
+                            continuation.resume(throwing: CastTransportError.cancelled)
+                        }
+
+                    case .waiting:
+                        // Receiving a transient .waiting state during initial ARP/route resolution
+                        // must NOT immediately abort. Allow NWConnection to transition to .ready
+                        // within the connect timeout watchdog.
+                        break
+
+                    default:
+                        break
                     }
-
-                default:
-                    break
                 }
-            }
 
-            nwConnection.start(queue: queue)
+                nwConnection.start(queue: queue)
+            }
+        } onCancel: {
+            nwConnection.cancel()
         }
+    }
+
+    private static func isDeviceDoesNotSupportCast(error: NWError) -> Bool {
+        switch error {
+        case .posix(let code):
+            if code == .ECONNREFUSED || code == .EHOSTUNREACH || code == .ENETUNREACH || code == .EHOSTDOWN {
+                return true
+            }
+        default:
+            break
+        }
+        return CastTransportError.isDeviceDoesNotSupportCast(description: error.localizedDescription)
     }
 
     private func startReceiveLoop(_ conn: NWConnection?) {
