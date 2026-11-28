@@ -92,6 +92,7 @@ public actor CastSessionCoordinator {
     public private(set) var isReconnecting: Bool = false
     public private(set) var errorMessage: String?
     public private(set) var activeMirrorStream: MirrorStream?
+    public private(set) var activeStreamingEngine: (any LiveStreamingEngine)?
 
     public private(set) var currentMediaURL: String?
     public private(set) var currentViewerURL: String?
@@ -286,7 +287,8 @@ public actor CastSessionCoordinator {
     public func startScreenMirror(
         mirrorStream: MirrorStream,
         networkHelper: NetworkInterfaceHelper = .shared,
-        port: Int? = nil
+        port: Int? = nil,
+        waitForFirstSegment: Bool = false
     ) async throws -> String {
         self.activeMirrorStream = mirrorStream
         let boundPort = try await mirrorStream.start()
@@ -304,6 +306,53 @@ public actor CastSessionCoordinator {
         }
         self.currentMediaURL = resolvedURL
         self.currentViewerURL = viewerURL
+
+        if waitForFirstSegment {
+            while mirrorStream.status().segmentCount == 0 {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }
+
+        if let device = selectedDevice {
+            try await castMedia(url: resolvedURL, to: device, title: "Screen Mirror")
+        } else {
+            // Browser-only session when no TV is selected
+            self.isPlaying = true
+            transition(.playing, ready: true)
+        }
+
+        return resolvedURL
+    }
+
+    @discardableResult
+    public func startScreenMirror(
+        engine: any LiveStreamingEngine,
+        networkHelper: NetworkInterfaceHelper = .shared,
+        port: Int? = nil,
+        waitForFirstSegment: Bool = false
+    ) async throws -> String {
+        self.activeStreamingEngine = engine
+        let boundPort = try await engine.start()
+        let portToUse = UInt16(port ?? Int(boundPort))
+        let resolvedURL: String
+        let viewerURL: String
+        do {
+            (resolvedURL, _) = try networkHelper.resolveStreamURL(port: portToUse, path: "playlist.m3u8")
+            (viewerURL, _) = try networkHelper.resolveStreamURL(port: portToUse, path: "view")
+        } catch {
+            await engine.stop()
+            self.activeStreamingEngine = nil
+            fail(.networkUnavailable(error.localizedDescription))
+            throw error
+        }
+        self.currentMediaURL = resolvedURL
+        self.currentViewerURL = viewerURL
+
+        if waitForFirstSegment {
+            while engine.status.segmentCount == 0 {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }
 
         if let device = selectedDevice {
             try await castMedia(url: resolvedURL, to: device, title: "Screen Mirror")
@@ -342,9 +391,37 @@ public actor CastSessionCoordinator {
         }
     }
 
+    public func stopScreenMirror(engine: any LiveStreamingEngine) async throws {
+        var stopError: Error?
+        do {
+            try await self.stop(disconnect: false)
+        } catch {
+            stopError = error
+        }
+        await engine.stop()
+        self.activeStreamingEngine = nil
+        self.currentViewerURL = nil
+        self.currentMediaURL = nil
+        self.isPlaying = false
+        if let client = self.castClient, await client.isConnected {
+            transition(.idle, ready: true)
+        } else {
+            transition(.idle, ready: false)
+        }
+        if let stopError {
+            throw fail(failure(from: stopError))
+        }
+    }
+
     // MARK: - Media Casting & Playback
 
     public func castMedia(url: String, to device: DiscoveredDevice, title: String? = nil) async throws {
+        if let components = URLComponents(string: url), let host = components.host {
+            let lower = host.lowercased()
+            if lower == "127.0.0.1" || lower == "localhost" || lower == "::1" || lower == "[::1]" {
+                throw fail(.networkUnavailable("Cannot cast loopback URL (\(host)) to TV"))
+            }
+        }
         self.selectedDevice = device
         self.currentMediaURL = url
         self.currentMediaTitle = title
@@ -631,6 +708,10 @@ public actor CastSessionCoordinator {
             await controller.stop()
             self.activeMirrorStream = nil
         }
+        if let engine = self.activeStreamingEngine {
+            await engine.stop()
+            self.activeStreamingEngine = nil
+        }
 
         fail(.reconnectFailed)
     }
@@ -652,7 +733,14 @@ public actor CastSessionCoordinator {
         default:
             return
         }
-        guard let status = (json["status"] as? [[String: Any]])?.first,
+
+        guard let statusList = json["status"] as? [[String: Any]] else { return }
+        if statusList.isEmpty {
+            await endSessionFromReceiver(reason: Self.stoppedOnTV)
+            return
+        }
+
+        guard let status = statusList.first,
               let playerState = status["playerState"] as? String else { return }
 
         switch playerState {
@@ -663,25 +751,21 @@ public actor CastSessionCoordinator {
             transition(.buffering)
         case "PAUSED":
             isPlaying = false
-        case "IDLE":
-            switch status["idleReason"] as? String {
-            case "ERROR":
+        case "IDLE", "STOPPED":
+            let idleReason = status["idleReason"] as? String
+            if idleReason == "ERROR" {
                 fail(.receiverError(Self.receiverErrorDetail(status: status, message: json)))
-            case "FINISHED":
-                isPlaying = false
-                transition(.ended("finished"))
-            case "CANCELLED":
-                isPlaying = false
-                transition(.ended("cancelled"))
-            default:
-                break
+            } else if let reason = idleReason {
+                await endSessionFromReceiver(reason: reason.lowercased())
+            } else {
+                await endSessionFromReceiver(reason: Self.stoppedOnTV)
             }
         default:
             break
         }
     }
 
-    private func endSessionFromReceiver() async {
+    private func endSessionFromReceiver(reason: String = stoppedOnTV) async {
         switch phase {
         case .ended, .failed:
             return
@@ -695,7 +779,7 @@ public actor CastSessionCoordinator {
             await client.disconnect()
             if customCastClient == nil { castClient = nil }
         }
-        transition(.ended(Self.stoppedOnTV), ready: false)
+        transition(.ended(reason), ready: false)
     }
 
     // MARK: - Chromecast Helpers
