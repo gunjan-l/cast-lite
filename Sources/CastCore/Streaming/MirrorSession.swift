@@ -67,7 +67,7 @@ public struct MirrorSessionStatus: Sendable, Equatable {
     public let castPhase: CastPhase?
 }
 
-/// Owns the lifecycle of one broadcast on top of `MirrorStream`. Platform-neutral; the single test seam.
+/// Owns the lifecycle of one broadcast on top of `LiveStreamingEngine`. Platform-neutral; the single test seam.
 /// For `.cast` targets the HTTP server and stream start first; the Cast session starts in the background once the
 /// first HLS segment exists. Cast failures never stop the server and never fail `start`.
 public final class MirrorSession: @unchecked Sendable {
@@ -75,8 +75,7 @@ public final class MirrorSession: @unchecked Sendable {
     public typealias CastTransportFactory = @Sendable (DiscoveredDevice) -> CastTransport
     public typealias HostResolver = @Sendable () throws -> String
 
-    private let stream: MirrorStream
-    private let streamingEngine: (any LiveStreamingEngine)?
+    public let streamingEngine: any LiveStreamingEngine
     private let discoveryFallback: DiscoveryFallback
     let castTransportFactory: CastTransportFactory?
     private let hostResolver: HostResolver
@@ -101,16 +100,12 @@ public final class MirrorSession: @unchecked Sendable {
         castTransportFactory: CastTransportFactory? = nil,
         hostResolver: @escaping HostResolver = { try NetworkInterfaceHelper.shared.resolveStreamIP().host }
     ) {
-        self.streamingEngine = streamingEngine
-        self.stream = MirrorStream(port: port)
+        let engine = streamingEngine ?? MockStreamEngine(port: port)
+        self.streamingEngine = engine
         self.discoveryFallback = discoveryFallback
         self.castTransportFactory = castTransportFactory
         self.hostResolver = hostResolver
-        if let engine = streamingEngine {
-            engine.setDebugProvider { [weak self] in self?.debugJSON() ?? Data("{}".utf8) }
-        } else {
-            stream.setDebugProvider { [weak self] in self?.debugJSON() ?? Data("{}".utf8) }
-        }
+        engine.setDebugProvider { [weak self] in self?.debugJSON() ?? Data("{}".utf8) }
     }
 
     /// Resolves the target, starts the HTTP server and stream, and returns the browser viewer URL.
@@ -133,32 +128,19 @@ public final class MirrorSession: @unchecked Sendable {
         lock.unlock()
 
         do {
-            let port: UInt16
-            if let engine = streamingEngine {
-                port = try await engine.start()
-            } else {
-                port = try await stream.start()
-            }
+            let port = try await streamingEngine.start()
             let host: String
             do {
                 host = try hostResolver()
             } catch {
-                if let engine = streamingEngine {
-                    await engine.stop()
-                } else {
-                    await stream.stop()
-                }
+                await streamingEngine.stop()
                 throw error
             }
 
             if case .cast = resolvedTarget {
                 let lower = host.lowercased()
                 if lower == "127.0.0.1" || lower == "localhost" || lower == "::1" || lower == "[::1]" {
-                    if let engine = streamingEngine {
-                        await engine.stop()
-                    } else {
-                        await stream.stop()
-                    }
+                    await streamingEngine.stop()
                     let failure = CastFailure.networkUnavailable("Cannot cast loopback host to TV (\(host))")
                     lock.lock()
                     failed = true
@@ -173,8 +155,7 @@ public final class MirrorSession: @unchecked Sendable {
             let url = NetworkInterfaceHelper.formatStreamURL(host: host, port: port, path: "view")
             lock.lock(); streamURL = url; lock.unlock()
             if case .cast(let device) = resolvedTarget, castTransportFactory != nil {
-                let streamPath = (streamingEngine != nil) ? "playlist.m3u8" : "stream.m3u8"
-                let castMediaURL = "http://\(host):\(port)/\(streamPath)"
+                let castMediaURL = "http://\(host):\(port)/playlist.m3u8"
                 let task = Task<Void, Never> { [weak self] in
                     guard let self else { return }
                     await self.cast(to: device, streamURL: castMediaURL)
@@ -194,11 +175,6 @@ public final class MirrorSession: @unchecked Sendable {
             lock.unlock()
             throw error
         }
-    }
-
-    /// Feed one encoded frame. Safe to call from the encoder's callback thread.
-    public func append(_ accessUnit: AccessUnit) {
-        stream.append(accessUnit)
     }
 
     public func stop() async {
@@ -226,11 +202,7 @@ public final class MirrorSession: @unchecked Sendable {
                 lock.unlock()
             }
         }
-        if let engine = streamingEngine {
-            await engine.stop()
-        } else {
-            await stream.stop()
-        }
+        await streamingEngine.stop()
     }
 
     /// Waits for the background Cast task to finish (playing, failed, or cancelled by `stop`). For tests.
@@ -284,7 +256,7 @@ public final class MirrorSession: @unchecked Sendable {
     }
 
     private func currentSegmentCount() -> Int {
-        streamingEngine?.status.segmentCount ?? stream.status().segmentCount
+        streamingEngine.status.segmentCount
     }
 
     private static func castFailure(from error: Error) -> CastFailure {
@@ -311,18 +283,14 @@ public final class MirrorSession: @unchecked Sendable {
 
         if shouldEndSession {
             Task { [weak self] in
-                if let engine = self?.streamingEngine {
-                    await engine.stop()
-                } else {
-                    await self?.stream.stop()
-                }
+                await self?.streamingEngine.stop()
             }
         }
     }
 
     public func status() -> MirrorSessionStatus {
         let count = currentSegmentCount()
-        let port = streamingEngine?.boundPort ?? stream.status().port
+        let port = streamingEngine.boundPort
         lock.lock(); defer { lock.unlock() }
         let phase: MirrorSessionPhase
         if failed {
