@@ -22,6 +22,8 @@ public final class BroadcastExtensionPipeline: @unchecked Sendable {
     private var internalSession: MirrorSession?
     private var internalEngine: (any LiveStreamingEngine)?
     private var broadcasting = false
+    private var activeOrientation: DisplayOrientation = .portrait
+    private var activeDimensions: FittedDimensions
 
     public init(
         userDefaults: UserDefaults? = nil,
@@ -39,12 +41,31 @@ public final class BroadcastExtensionPipeline: @unchecked Sendable {
             targetWidth: targetWidth,
             targetHeight: targetHeight
         )
+        self.activeDimensions = FittedDimensions(
+            renderWidth: targetWidth,
+            renderHeight: targetHeight,
+            offsetX: 0,
+            offsetY: 0,
+            isPillarboxed: false
+        )
     }
 
     /// Indicates whether the pipeline is currently broadcasting.
     public var isBroadcasting: Bool {
         lock.lock(); defer { lock.unlock() }
         return broadcasting
+    }
+
+    /// The current display orientation adapted by the video pipeline.
+    public var currentOrientation: DisplayOrientation {
+        lock.lock(); defer { lock.unlock() }
+        return activeOrientation
+    }
+
+    /// The current fitted canvas dimensions adapted by the video pipeline.
+    public var currentDimensions: FittedDimensions {
+        lock.lock(); defer { lock.unlock() }
+        return activeDimensions
     }
 
     /// The active MirrorSession instance.
@@ -161,6 +182,14 @@ public final class BroadcastExtensionPipeline: @unchecked Sendable {
             return false
         }
 
+        // Adapt orientation and video frame canvas dimensions
+        let orientation = orientationAdapter.orientation(for: sampleBuffer)
+        let dims = orientationAdapter.calculateFittedDimensions(for: sampleBuffer)
+        lock.lock()
+        self.activeOrientation = orientation
+        self.activeDimensions = dims
+        lock.unlock()
+
         // Pass frame to streaming engine
         #if canImport(Darwin) && canImport(HaishinKit)
         if let haishin = internalEngine as? HaishinKitStreamEngine {
@@ -206,7 +235,14 @@ public final class BroadcastExtensionPipeline: @unchecked Sendable {
             return false
         }
 
-        _ = orientationAdapter.calculateFittedDimensions(inputWidth: width, inputHeight: height)
+        let orientation = orientationAdapter.orientation(width: width, height: height)
+        let dims = orientationAdapter.calculateFittedDimensions(inputWidth: width, inputHeight: height)
+
+        lock.lock()
+        self.activeOrientation = orientation
+        self.activeDimensions = dims
+        lock.unlock()
+
         return true
     }
 }

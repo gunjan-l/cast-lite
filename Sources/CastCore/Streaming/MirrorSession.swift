@@ -138,8 +138,7 @@ public final class MirrorSession: @unchecked Sendable {
             }
 
             if case .cast = resolvedTarget {
-                let lower = host.lowercased()
-                if lower == "127.0.0.1" || lower == "localhost" || lower == "::1" || lower == "[::1]" {
+                if NetworkInterfaceHelper.isLoopback(host: host) {
                     await streamingEngine.stop()
                     let failure = CastFailure.networkUnavailable("Cannot cast loopback host to TV (\(host))")
                     lock.lock()
@@ -216,8 +215,7 @@ public final class MirrorSession: @unchecked Sendable {
     private func cast(to device: DiscoveredDevice, streamURL: String) async {
         guard let factory = castTransportFactory else { return }
         if let components = URLComponents(string: streamURL), let host = components.host {
-            let lower = host.lowercased()
-            if lower == "127.0.0.1" || lower == "localhost" || lower == "::1" || lower == "[::1]" {
+            if NetworkInterfaceHelper.isLoopback(host: host) {
                 let failure = CastFailure.networkUnavailable("Cannot cast loopback URL to TV (\(host))")
                 lock.lock()
                 if !ended {

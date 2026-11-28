@@ -201,7 +201,7 @@ final class MirrorSessionTests: XCTestCase {
         feedTwoSegments(session)
         await session.awaitCastSettled()
 
-        let port = session.status().port
+        XCTAssertGreaterThan(session.status().port, 0)
         XCTAssertFalse(castPayloads(receiver, namespace: CastNamespaces.connection, type: "CONNECT").isEmpty)
         XCTAssertEqual(castPayloads(receiver, namespace: CastNamespaces.receiver, type: "LAUNCH").count, 1)
         let loads = castPayloads(receiver, namespace: CastNamespaces.media, type: "LOAD")

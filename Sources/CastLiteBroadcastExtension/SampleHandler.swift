@@ -6,24 +6,41 @@ import ReplayKit
 #if canImport(CoreMedia)
 import CoreMedia
 #endif
+#if canImport(Network)
+import Network
+#endif
 
 public class SampleHandler: RPBroadcastSampleHandler {
     private let pipeline: BroadcastExtensionPipeline
+    private let castTransportFactory: MirrorSession.CastTransportFactory?
 
     public override init() {
         self.pipeline = BroadcastExtensionPipeline()
+        #if canImport(Network)
+        self.castTransportFactory = { _ in NWConnectionCastTransport() }
+        #else
+        self.castTransportFactory = nil
+        #endif
         super.init()
     }
 
-    public init(pipeline: BroadcastExtensionPipeline) {
+    public init(
+        pipeline: BroadcastExtensionPipeline,
+        castTransportFactory: MirrorSession.CastTransportFactory? = nil
+    ) {
         self.pipeline = pipeline
+        #if canImport(Network)
+        self.castTransportFactory = castTransportFactory ?? { _ in NWConnectionCastTransport() }
+        #else
+        self.castTransportFactory = castTransportFactory
+        #endif
         super.init()
     }
 
     public override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         Task {
             do {
-                _ = try await pipeline.start()
+                _ = try await pipeline.start(castTransportFactory: self.castTransportFactory)
             } catch {
                 #if canImport(ReplayKit)
                 self.finishBroadcastWithError(error)
@@ -57,9 +74,14 @@ public class SampleHandler: RPBroadcastSampleHandler {
 /// Non-Darwin / Linux stub maintaining clean compilation and testability outside iOS.
 public class SampleHandler {
     public let pipeline: BroadcastExtensionPipeline
+    public let castTransportFactory: MirrorSession.CastTransportFactory?
 
-    public init(pipeline: BroadcastExtensionPipeline = BroadcastExtensionPipeline()) {
+    public init(
+        pipeline: BroadcastExtensionPipeline = BroadcastExtensionPipeline(),
+        castTransportFactory: MirrorSession.CastTransportFactory? = nil
+    ) {
         self.pipeline = pipeline
+        self.castTransportFactory = castTransportFactory
     }
 
     public var isBroadcasting: Bool {
@@ -72,9 +94,10 @@ public class SampleHandler {
         castTransportFactory: MirrorSession.CastTransportFactory? = nil,
         hostResolver: @escaping MirrorSession.HostResolver = { try NetworkInterfaceHelper.shared.resolveStreamIP().host }
     ) async throws -> String {
-        try await pipeline.start(
+        let factory = castTransportFactory ?? self.castTransportFactory
+        return try await pipeline.start(
             discoveryFallback: discoveryFallback,
-            castTransportFactory: castTransportFactory,
+            castTransportFactory: factory,
             hostResolver: hostResolver
         )
     }

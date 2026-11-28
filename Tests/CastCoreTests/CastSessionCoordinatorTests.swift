@@ -567,17 +567,17 @@ final class CastSessionCoordinatorTests: XCTestCase {
         let device = makeChromecastDevice()
         try await coordinator.connect(to: device)
 
-        let mirrorStream = MirrorStream(port: 0)
+        let mockEngine = MockStreamEngine(port: 0, autoGenerate: false)
         let netHelper = makeNetworkHelper()
 
         let streamURL = try await coordinator.startScreenMirror(
-            mirrorStream: mirrorStream,
+            engine: mockEngine,
             networkHelper: netHelper
         )
 
         let state = await coordinator.connectionState
         XCTAssertEqual(state, .streaming)
-        let isStreaming = await mirrorStream.isStreaming
+        let isStreaming = mockEngine.isStreaming
         XCTAssertTrue(isStreaming)
         let isPlaying = await coordinator.isPlaying
         XCTAssertTrue(isPlaying)
@@ -591,7 +591,7 @@ final class CastSessionCoordinatorTests: XCTestCase {
         XCTAssertNotNil(loadMsg)
         XCTAssertTrue(loadMsg?.payloadUtf8?.contains("Screen Mirror") == true)
 
-        await mirrorStream.stop()
+        await mockEngine.stop()
     }
 
     func testStopScreenMirrorStopsPlaybackAndServerAndTransitionsToReadyOrDisconnected() async throws {
@@ -602,16 +602,16 @@ final class CastSessionCoordinatorTests: XCTestCase {
         let device = makeChromecastDevice()
         try await coordinator.connect(to: device)
 
-        let mirrorStream = MirrorStream(port: 0)
+        let mockEngine = MockStreamEngine(port: 0, autoGenerate: false)
         let netHelper = makeNetworkHelper()
         _ = try await coordinator.startScreenMirror(
-            mirrorStream: mirrorStream,
+            engine: mockEngine,
             networkHelper: netHelper
         )
 
-        try await coordinator.stopScreenMirror(mirrorStream: mirrorStream)
+        try await coordinator.stopScreenMirror(engine: mockEngine)
 
-        let isStreaming = await mirrorStream.isStreaming
+        let isStreaming = mockEngine.isStreaming
         XCTAssertFalse(isStreaming)
         let isPlaying = await coordinator.isPlaying
         XCTAssertFalse(isPlaying)
@@ -626,7 +626,7 @@ final class CastSessionCoordinatorTests: XCTestCase {
 
     func testBrowserOnlyScreenMirrorWhenNoTVSelected() async throws {
         let coordinator = CastSessionCoordinator()
-        let mirrorStream = MirrorStream(port: 0)
+        let mockEngine = MockStreamEngine(port: 0, autoGenerate: false)
         let netHelper = makeNetworkHelper()
 
         let initialDevice = await coordinator.selectedDevice
@@ -635,7 +635,7 @@ final class CastSessionCoordinatorTests: XCTestCase {
         XCTAssertNil(initialViewerURL)
 
         let streamURL = try await coordinator.startScreenMirror(
-            mirrorStream: mirrorStream,
+            engine: mockEngine,
             networkHelper: netHelper
         )
 
@@ -646,13 +646,13 @@ final class CastSessionCoordinatorTests: XCTestCase {
 
         let state = await coordinator.connectionState
         XCTAssertEqual(state, .streaming)
-        XCTAssertTrue(mirrorStream.isStreaming)
+        XCTAssertTrue(mockEngine.isStreaming)
         let isPlaying = await coordinator.isPlaying
         XCTAssertTrue(isPlaying)
 
-        try await coordinator.stopScreenMirror(mirrorStream: mirrorStream)
+        try await coordinator.stopScreenMirror(engine: mockEngine)
 
-        XCTAssertFalse(mirrorStream.isStreaming)
+        XCTAssertFalse(mockEngine.isStreaming)
         let stoppedPlaying = await coordinator.isPlaying
         XCTAssertFalse(stoppedPlaying)
         let stoppedViewerURL = await coordinator.currentViewerURL
@@ -690,10 +690,10 @@ final class CastSessionCoordinatorTests: XCTestCase {
         let device = makeChromecastDevice()
         try await coordinator.connect(to: device)
 
-        let mirrorStream = MirrorStream(port: 0)
+        let mockEngine = MockStreamEngine(port: 0, autoGenerate: false)
         let netHelper = makeNetworkHelper()
         _ = try await coordinator.startScreenMirror(
-            mirrorStream: mirrorStream,
+            engine: mockEngine,
             networkHelper: netHelper
         )
 
@@ -716,7 +716,7 @@ final class CastSessionCoordinatorTests: XCTestCase {
         XCTAssertTrue(states.contains(.connecting))
         XCTAssertTrue(states.contains(.streaming))
 
-        await mirrorStream.stop()
+        await mockEngine.stop()
     }
 
     func testAutoReconnectionFailureTearsDownServerAndSetsErrorMessage() async throws {
@@ -728,10 +728,10 @@ final class CastSessionCoordinatorTests: XCTestCase {
         let device = makeChromecastDevice()
         try await coordinator.connect(to: device)
 
-        let mirrorStream = MirrorStream(port: 0)
+        let mockEngine = MockStreamEngine(port: 0, autoGenerate: false)
         let netHelper = makeNetworkHelper()
         _ = try await coordinator.startScreenMirror(
-            mirrorStream: mirrorStream,
+            engine: mockEngine,
             networkHelper: netHelper
         )
 
@@ -748,7 +748,7 @@ final class CastSessionCoordinatorTests: XCTestCase {
         XCTAssertFalse(isReconnecting)
 
         // Verify local server was torn down (no orphaned server)
-        let isStreaming = await mirrorStream.isStreaming
+        let isStreaming = mockEngine.isStreaming
         XCTAssertFalse(isStreaming)
     }
 
@@ -828,12 +828,12 @@ final class CastSessionCoordinatorTests: XCTestCase {
         )
         try await coordinator.connect(to: makeChromecastDevice())
 
-        let mirrorStream = MirrorStream(port: 0)
+        let mockEngine = MockStreamEngine(port: 0, autoGenerate: false)
         let noWiFiHelper = NetworkInterfaceHelper(provider: MockNetworkInterfaceProvider(interfaces: []))
 
         do {
             _ = try await coordinator.startScreenMirror(
-                mirrorStream: mirrorStream,
+                engine: mockEngine,
                 networkHelper: noWiFiHelper
             )
             XCTFail("Expected noWiFiIPv4Address")
@@ -843,7 +843,7 @@ final class CastSessionCoordinatorTests: XCTestCase {
 
         let errorMsg = await coordinator.errorMessage
         XCTAssertTrue(errorMsg?.contains("Wi-Fi") == true)
-        let isStreaming = await mirrorStream.isStreaming
+        let isStreaming = mockEngine.isStreaming
         XCTAssertFalse(isStreaming)
         let currentURL = await coordinator.currentMediaURL
         XCTAssertNil(currentURL)

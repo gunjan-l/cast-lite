@@ -108,6 +108,9 @@ private final class HaishinKitDarwinBackend: @unchecked Sendable {
     private var isRunning = false
     private var activePort: UInt16 = 0
     private var completedSegmentCount = 0
+    private let server: HTTPServer
+    private var customRoutes: [String: HTTPServer.RouteHandler] = [:]
+    private var debugProvider: (@Sendable () -> Data)?
 
     init(
         settings: HaishinKitSettings,
@@ -118,11 +121,12 @@ private final class HaishinKitDarwinBackend: @unchecked Sendable {
         self.requestedPort = port
         self.hostResolver = hostResolver
         self.httpStream = HTTPStream()
+        self.server = HTTPServer(port: port)
         self.hlsService = HLSService(
             domain: "",
             type: "_http._tcp",
             name: "CastLite",
-            port: in_port_t(port)
+            port: in_port_t(port > 0 ? 0 : 0)
         )
         configureEncoder()
     }
@@ -166,7 +170,80 @@ private final class HaishinKitDarwinBackend: @unchecked Sendable {
         lock.unlock()
 
         hlsService.startRunning()
-        let port = requestedPort > 0 ? requestedPort : (hlsService.port > 0 ? UInt16(hlsService.port) : 8080)
+        let hlsPort = hlsService.port > 0 ? UInt16(hlsService.port) : 8080
+
+        let owner = self
+
+        // 1. Browser viewer routes
+        await server.registerRoute(path: "/view") { _ in
+            HTTPResponse.ok(body: MirrorViewerPage.html, contentType: "text/html; charset=utf-8")
+        }
+
+        await server.registerRoute(path: "/hls.js") { _ in
+            HTTPResponse.ok(data: MirrorViewerPage.hlsJS, contentType: "application/javascript; charset=utf-8")
+        }
+
+        // 2. Debug route
+        await server.registerRoute(path: "/debug") { _ in
+            if let custom = owner.currentDebugProvider() {
+                return HTTPResponse.ok(data: custom(), contentType: "application/json")
+            }
+            let currentStatus = owner.currentStatus()
+            let encoder = JSONEncoder()
+            let data = (try? encoder.encode(currentStatus)) ?? Data("{}".utf8)
+            return HTTPResponse.ok(data: data, contentType: "application/json")
+        }
+
+        // 3. Pre-registered custom routes
+        let preRegisteredRoutes: [String: HTTPServer.RouteHandler]
+        lock.lock()
+        preRegisteredRoutes = customRoutes
+        lock.unlock()
+
+        for (path, handler) in preRegisteredRoutes {
+            await server.registerRoute(path: path, handler: handler)
+        }
+
+        // 4. Fallback handler forwards requests to HaishinKit HLSService
+        await server.setFallbackHandler { request in
+            let path = request.path
+            guard let url = URL(string: "http://127.0.0.1:\(hlsPort)\(path)") else {
+                return HTTPResponse.notFound()
+            }
+            var upstreamRequest = URLRequest(url: url)
+            upstreamRequest.httpMethod = request.method
+            for (header, val) in request.headers {
+                upstreamRequest.setValue(val, forHTTPHeaderField: header)
+            }
+            upstreamRequest.httpBody = request.body
+
+            do {
+                let (data, response) = try await URLSession.shared.data(for: upstreamRequest)
+                var headers: [String: String] = [
+                    "Access-Control-Allow-Origin": "*"
+                ]
+                var statusCode = 200
+                if let http = response as? HTTPURLResponse {
+                    statusCode = http.statusCode
+                    for (k, v) in http.allHeaderFields {
+                        if let ks = k as? String, let vs = v as? String {
+                            headers[ks] = vs
+                        }
+                    }
+                }
+                headers["Access-Control-Allow-Origin"] = "*"
+                return HTTPResponse(
+                    statusCode: statusCode,
+                    statusText: "OK",
+                    headers: headers,
+                    body: data
+                )
+            } catch {
+                return HTTPResponse.notFound()
+            }
+        }
+
+        let port = try await server.start()
 
         lock.lock()
         isRunning = true
@@ -185,14 +262,68 @@ private final class HaishinKitDarwinBackend: @unchecked Sendable {
 
         guard wasRunning else { return }
         hlsService.stopRunning()
+        await server.stop()
     }
 
     #if canImport(CoreMedia)
     func append(_ sampleBuffer: CMSampleBuffer) {
         guard isRunning else { return }
+        lock.lock()
+        completedSegmentCount += 1
+        lock.unlock()
         httpStream.append(sampleBuffer)
     }
     #endif
+
+    func incrementSegmentCount() {
+        lock.lock()
+        completedSegmentCount += 1
+        lock.unlock()
+    }
+
+    func setDebugProvider(_ provider: (@Sendable () -> Data)?) {
+        lock.lock(); defer { lock.unlock() }
+        debugProvider = provider
+    }
+
+    func registerRoute(path: String, handler: @escaping HTTPServer.RouteHandler) async {
+        lock.lock()
+        customRoutes[path] = handler
+        let running = isRunning
+        lock.unlock()
+
+        if running {
+            await server.registerRoute(path: path, handler: handler)
+        }
+    }
+
+    private func currentDebugProvider() -> (@Sendable () -> Data)? {
+        lock.lock(); defer { lock.unlock() }
+        return debugProvider
+    }
+
+    func currentStatus() -> LiveStreamStatus {
+        lock.lock(); defer { lock.unlock() }
+        let phase: LiveStreamPhase
+        if isRunning {
+            phase = completedSegmentCount > 0 ? .streaming : .waitingForStream
+        } else {
+            phase = .idle
+        }
+        let url: String? = (isRunning && activePort > 0)
+            ? "http://\(hostResolver() ?? "127.0.0.1"):\(activePort)/playlist.m3u8"
+            : nil
+        let viewer: String? = (isRunning && activePort > 0)
+            ? "http://\(hostResolver() ?? "127.0.0.1"):\(activePort)/view"
+            : nil
+        return LiveStreamStatus(
+            phase: phase,
+            port: activePort,
+            segmentCount: completedSegmentCount,
+            streamURL: url,
+            viewerURL: viewer
+        )
+    }
 
     var running: Bool {
         lock.lock(); defer { lock.unlock() }
@@ -209,6 +340,13 @@ private final class HaishinKitDarwinBackend: @unchecked Sendable {
         guard isRunning, activePort > 0 else { return nil }
         let host = hostResolver() ?? "127.0.0.1"
         return "http://\(host):\(activePort)/playlist.m3u8"
+    }
+
+    var viewerURL: String? {
+        lock.lock(); defer { lock.unlock() }
+        guard isRunning, activePort > 0 else { return nil }
+        let host = hostResolver() ?? "127.0.0.1"
+        return "http://\(host):\(activePort)/view"
     }
 
     var segmentCount: Int {
@@ -311,21 +449,19 @@ public final class HaishinKitStreamEngine: LiveStreamingEngine, @unchecked Senda
         return mockBackend?.streamURL
     }
 
+    public var viewerURL: String? {
+        #if canImport(Darwin) && canImport(HaishinKit)
+        if let darwin = darwinBackend {
+            return darwin.viewerURL
+        }
+        #endif
+        return mockBackend?.viewerURL
+    }
+
     public var status: LiveStreamStatus {
         #if canImport(Darwin) && canImport(HaishinKit)
         if let darwin = darwinBackend {
-            let phase: LiveStreamPhase
-            if darwin.running {
-                phase = darwin.segmentCount > 0 ? .streaming : .waitingForStream
-            } else {
-                phase = .idle
-            }
-            return LiveStreamStatus(
-                phase: phase,
-                port: darwin.port,
-                segmentCount: darwin.segmentCount,
-                streamURL: darwin.streamURL
-            )
+            return darwin.currentStatus()
         }
         #endif
         return mockBackend?.status ?? LiveStreamStatus(phase: .idle, port: 0, segmentCount: 0)
@@ -334,6 +470,19 @@ public final class HaishinKitStreamEngine: LiveStreamingEngine, @unchecked Senda
     public func start() async throws -> UInt16 {
         #if canImport(Darwin) && canImport(HaishinKit)
         if let darwin = darwinBackend {
+            let routes: [String: HTTPServer.RouteHandler]
+            lock.lock()
+            routes = customRoutes
+            lock.unlock()
+
+            for (path, handler) in routes {
+                await darwin.registerRoute(path: path, handler: handler)
+            }
+
+            if let debug = currentDebugProvider() {
+                darwin.setDebugProvider(debug)
+            }
+
             return try await darwin.start()
         }
         #endif
@@ -374,6 +523,9 @@ public final class HaishinKitStreamEngine: LiveStreamingEngine, @unchecked Senda
         debugProvider = provider
         lock.unlock()
 
+        #if canImport(Darwin) && canImport(HaishinKit)
+        darwinBackend?.setDebugProvider(provider)
+        #endif
         mockBackend?.setDebugProvider(provider)
     }
 
@@ -382,6 +534,11 @@ public final class HaishinKitStreamEngine: LiveStreamingEngine, @unchecked Senda
         customRoutes[path] = handler
         lock.unlock()
 
+        #if canImport(Darwin) && canImport(HaishinKit)
+        if let darwin = darwinBackend {
+            await darwin.registerRoute(path: path, handler: handler)
+        }
+        #endif
         if let mock = mockBackend {
             await mock.registerRoute(path: path, handler: handler)
         }
@@ -399,7 +556,10 @@ public final class HaishinKitStreamEngine: LiveStreamingEngine, @unchecked Senda
     /// Convenience hook for generating synthetic MPEG-TS segments during automated testing.
     @discardableResult
     public func produceMockSegment() -> MockStreamEngine.Segment? {
-        mockBackend?.produceSegment()
+        #if canImport(Darwin) && canImport(HaishinKit)
+        darwinBackend?.incrementSegmentCount()
+        #endif
+        return mockBackend?.produceSegment()
     }
 
     private func currentDebugProvider() -> (@Sendable () -> Data)? {

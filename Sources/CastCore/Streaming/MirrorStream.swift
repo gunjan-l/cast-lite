@@ -42,26 +42,6 @@ public final class MirrorStream: @unchecked Sendable {
         engine.boundPort
     }
 
-    public var streamURL: String? {
-        engine.streamURL
-    }
-
-    public var viewerURL: String? {
-        engine.viewerURL
-    }
-
-    public var underlyingEngine: any LiveStreamingEngine {
-        engine
-    }
-
-    public func setDebugProvider(_ provider: (@Sendable () -> Data)?) {
-        engine.setDebugProvider(provider)
-    }
-
-    public func registerRoute(path: String, handler: @escaping HTTPServer.RouteHandler) async {
-        await engine.registerRoute(path: path, handler: handler)
-    }
-
     public func start() async throws -> UInt16 {
         try await engine.start()
     }

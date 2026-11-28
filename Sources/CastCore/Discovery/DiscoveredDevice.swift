@@ -1,4 +1,4 @@
-import Foundation
+@preconcurrency import Foundation
 
 public enum DeviceType: Hashable, Sendable, Equatable, Codable {
     case chromecast

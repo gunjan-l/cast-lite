@@ -374,4 +374,84 @@ final class BroadcastExtensionTests: XCTestCase {
         XCTAssertFalse(handler.isBroadcasting)
         #endif
     }
+
+    func testVideoProcessingPipelineAdaptsOrientationAndCanvasDimensions() async throws {
+        let suiteName = "test.group.orientation.pipeline.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("UserDefaults suite failed")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        AppGroupHandoff.writeHandoff(MirrorHandoff(selection: .noneSelected, quality: .high), to: defaults)
+
+        let pipeline = BroadcastExtensionPipeline(
+            userDefaults: defaults,
+            targetWidth: 1280,
+            targetHeight: 720
+        )
+
+        _ = try await pipeline.start(hostResolver: { "192.168.1.50" })
+
+        // Initial orientation and canvas defaults
+        XCTAssertEqual(pipeline.currentOrientation, .portrait)
+
+        // 1. Process portrait frame (e.g. 1080x1920)
+        let portraitProcessed = pipeline.processVideoFrame(width: 1080, height: 1920)
+        XCTAssertTrue(portraitProcessed)
+        XCTAssertEqual(pipeline.currentOrientation, .portrait)
+        XCTAssertTrue(pipeline.currentDimensions.isPillarboxed)
+        XCTAssertEqual(pipeline.currentDimensions.renderHeight, 720)
+        XCTAssertEqual(pipeline.currentDimensions.renderWidth, 405)
+        XCTAssertEqual(pipeline.currentDimensions.offsetX, 437)
+
+        // 2. Rotate to landscape frame (e.g. 1920x1080)
+        let landscapeProcessed = pipeline.processVideoFrame(width: 1920, height: 1080)
+        XCTAssertTrue(landscapeProcessed)
+        XCTAssertEqual(pipeline.currentOrientation, .landscapeRight)
+        XCTAssertFalse(pipeline.currentDimensions.isPillarboxed)
+        XCTAssertEqual(pipeline.currentDimensions.renderWidth, 1280)
+        XCTAssertEqual(pipeline.currentDimensions.renderHeight, 720)
+        XCTAssertEqual(pipeline.currentDimensions.offsetX, 0)
+
+        await pipeline.finish()
+    }
+
+    func testSampleHandlerDirectInitiatesCastTransportWhenTargetPresent() async throws {
+        let suiteName = "test.group.samplehandler.cast.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("UserDefaults suite failed")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tv = DiscoveredDevice(
+            id: "cast-target-tv",
+            name: "Cast Target TV",
+            type: .chromecast,
+            ipAddress: "192.168.1.130",
+            port: 8009
+        )
+        AppGroupHandoff.writeHandoff(MirrorHandoff(selection: .device(tv), quality: .high), to: defaults)
+
+        let pipeline = BroadcastExtensionPipeline(userDefaults: defaults)
+        let mockTransport = MockCastTransport()
+        let handler = SampleHandler(
+            pipeline: pipeline,
+            castTransportFactory: { _ in mockTransport }
+        )
+
+        #if !canImport(ReplayKit)
+        let url = try await handler.start(
+            discoveryFallback: { [tv] },
+            hostResolver: { "192.168.1.50" }
+        )
+        XCTAssertTrue(handler.isBroadcasting)
+        XCTAssertTrue(url.contains("192.168.1.50"))
+        XCTAssertEqual(pipeline.session?.status().target, .cast(tv))
+
+        await handler.finish()
+        XCTAssertFalse(handler.isBroadcasting)
+        #endif
+    }
 }
