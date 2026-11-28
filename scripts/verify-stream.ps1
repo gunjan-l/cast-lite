@@ -25,7 +25,9 @@ param(
     [string]$StreamURL = "http://localhost:8080/playlist.m3u8",
     [string]$PlaylistPath = "",
     [int]$MinSegments = 1,
-    [int]$PollSeconds = 5
+    [int]$PollSeconds = 5,
+    [switch]$SelfTest = $false,
+    [switch]$TestSynthetic = $false
 )
 
 $ErrorActionPreference = "Stop"
@@ -51,7 +53,18 @@ Write-Host "Engine: $(if ($hasLocalFFmpeg) { "Local ffmpeg ($($ffmpegCmd.Source)
 try {
     $playlistFile = Join-Path $workDir "playlist.m3u8"
 
-    if ($PlaylistPath -and (Test-Path $PlaylistPath)) {
+    if ($SelfTest -or $TestSynthetic) {
+        Write-Host "Running in synthetic self-test mode..." -ForegroundColor Cyan
+        $segFile = Join-Path $workDir "segment0.ts"
+        if ($hasLocalFFmpeg) {
+            & ffmpeg -y -v error -f lavfi -i "testsrc=duration=1:size=1280x720:rate=30" -c:v libx264 -pix_fmt yuv420p -profile:v main -level 3.1 -g 30 -bf 0 $segFile
+        } else {
+            podman run --rm -v "${workDir}:/work:z" docker.io/library/alpine:3.20 sh -c "apk add --no-cache ffmpeg >/dev/null 2>&1 && ffmpeg -y -v error -f lavfi -i 'testsrc=duration=1:size=1280x720:rate=30' -c:v libx264 -pix_fmt yuv420p -profile:v main -level 3.1 -g 30 -bf 0 /work/segment0.ts"
+        }
+        $manifest = "#EXTM3U`n#EXT-X-VERSION:3`n#EXT-X-TARGETDURATION:1`n#EXT-X-MEDIA-SEQUENCE:0`n#EXTINF:1.000,`nsegment0.ts`n#EXT-X-ENDLIST`n"
+        [System.IO.File]::WriteAllText($playlistFile, $manifest)
+        $PlaylistPath = $playlistFile
+    } elseif ($PlaylistPath -and (Test-Path $PlaylistPath)) {
         Copy-Item $PlaylistPath $playlistFile
     } else {
         Write-Host "Fetching playlist from $StreamURL..." -ForegroundColor Cyan
