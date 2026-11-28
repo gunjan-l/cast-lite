@@ -1,5 +1,6 @@
 import Foundation
 
+/* Non-Chromecast DLNA UPnP and Roku ECP protocols commented out per single-goal requirement (Chromecast mirroring only)
 public enum UPnPClient {
     public static func generateSetAVTransportURIPayload(mediaURL: String) -> String {
         return """
@@ -82,3 +83,4 @@ public enum RokuECPClient {
         return URL(string: "http://\(deviceIP):8060/keypress/\(key)")!
     }
 }
+*/

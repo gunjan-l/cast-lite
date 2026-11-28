@@ -3,6 +3,8 @@ CLAUDE.md
 docs/*
 !docs/specs/
 .claude/
+.scratch/
+demo/
 
 # Xcode & Apple build artifacts
 *.xcuserstate

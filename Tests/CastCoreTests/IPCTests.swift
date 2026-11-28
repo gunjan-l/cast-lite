@@ -48,6 +48,7 @@ final class IPCTests: XCTestCase {
         XCTAssertNil(parsed)
     }
 
+    /* Non-Chromecast MJPEG browser stream test commented out per single-goal requirement
     func testMJPEGMultipartBoundaryAndHeaders() {
         let boundary = "--castliteframe"
         let jpegData = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0xFF, 0xD9])
@@ -58,6 +59,7 @@ final class IPCTests: XCTestCase {
         XCTAssertTrue(frameString.contains("Content-Type: image/jpeg\r\n"))
         XCTAssertTrue(frameString.contains("Content-Length: \(jpegData.count)\r\n\r\n"))
     }
+    */
 
     func testIPCServerClientLoopback() async throws {
         let server = IPCServer()

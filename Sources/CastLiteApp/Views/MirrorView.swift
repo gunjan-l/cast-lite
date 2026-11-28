@@ -47,10 +47,12 @@ public struct MirrorView: View {
                 statusSection
                 Section {
                     tvRow
+                    /* Browser streaming link commented out per single-goal requirement (Chromecast TV mirror only)
                     if appState.isStreaming && !appState.streamURL.isEmpty {
                         LabeledContent("Open in a browser", value: appState.streamURL)
                             .textSelection(.disabled)
                     }
+                    */
                 }
             }
             .safeAreaInset(edge: .bottom) { broadcastBar }

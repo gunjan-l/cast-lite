@@ -1,5 +1,6 @@
 import Foundation
 
+/* Non-Chromecast MJPEG stream formatter for browser streaming commented out per single-goal requirement (Chromecast mirroring only)
 public enum MJPEGStreamFormatter {
     public static let defaultBoundary = "--castliteframe"
 
@@ -23,3 +24,4 @@ public enum MJPEGStreamFormatter {
         ]
     }
 }
+*/

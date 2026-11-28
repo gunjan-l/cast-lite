@@ -242,9 +242,11 @@ public actor CastSessionCoordinator {
                 throw fail(failure(from: error))
             }
 
+        /* Non-Chromecast protocols commented out per single-goal requirement (Chromecast only)
         case .roku, .dlna, .web:
             transition(.idle, ready: true)
             self.errorMessage = nil
+        */
         }
     }
 
@@ -295,8 +297,10 @@ public actor CastSessionCoordinator {
         self.activeMirrorStream = nil
         if let client = self.castClient, await client.isConnected {
             transition(.idle, ready: true)
+        /* Non-Chromecast branch commented out
         } else if selectedDevice != nil && selectedDevice?.type != .chromecast {
             transition(.idle, ready: true)
+        */
         } else {
             transition(.idle, ready: false)
         }
@@ -314,6 +318,7 @@ public actor CastSessionCoordinator {
         self.currentPositionSeconds = 0
 
         switch device.type {
+        /* Non-Chromecast protocols commented out per single-goal requirement (Chromecast only)
         case .roku:
             self.isPlaying = true
             let launchURL = RokuECPClient.buildLaunchURL(deviceIP: device.ipAddress, mediaURL: url)
@@ -326,6 +331,7 @@ public actor CastSessionCoordinator {
             await sendSOAP(action: "SetAVTransportURI", payload: soap, on: device)
             try? await play()
             transition(.playing, ready: true)
+        */
 
         case .chromecast:
             do {
@@ -334,9 +340,11 @@ public actor CastSessionCoordinator {
                 throw fail(failure(from: error))
             }
 
+        /*
         case .web:
             self.isPlaying = true
             transition(.playing, ready: true)
+        */
         }
     }
 
@@ -345,6 +353,7 @@ public actor CastSessionCoordinator {
         self.isPlaying = true
 
         switch device.type {
+        /* Non-Chromecast protocols commented out
         case .roku:
             let url = RokuECPClient.buildKeypressURL(deviceIP: device.ipAddress, key: "Play")
             try? await sendHTTPPost(url: url)
@@ -352,6 +361,7 @@ public actor CastSessionCoordinator {
         case .dlna:
             let soap = UPnPClient.generatePlayPayload()
             await sendSOAP(action: "Play", payload: soap, on: device)
+        */
 
         case .chromecast:
             if let mediaSessionId = self.mediaSessionId,
@@ -363,8 +373,10 @@ public actor CastSessionCoordinator {
                 try? await sendCastPayload(payload, namespace: CastNamespaces.media, destinationId: transportId)
             }
 
+        /*
         case .web:
             break
+        */
         }
     }
 
@@ -373,6 +385,7 @@ public actor CastSessionCoordinator {
         self.isPlaying = false
 
         switch device.type {
+        /* Non-Chromecast protocols commented out
         case .roku:
             let url = RokuECPClient.buildKeypressURL(deviceIP: device.ipAddress, key: "Play")
             try? await sendHTTPPost(url: url)
@@ -380,6 +393,7 @@ public actor CastSessionCoordinator {
         case .dlna:
             let soap = UPnPClient.generatePausePayload()
             await sendSOAP(action: "Pause", payload: soap, on: device)
+        */
 
         case .chromecast:
             if let mediaSessionId = self.mediaSessionId,
@@ -391,8 +405,10 @@ public actor CastSessionCoordinator {
                 try? await sendCastPayload(payload, namespace: CastNamespaces.media, destinationId: transportId)
             }
 
+        /*
         case .web:
             break
+        */
         }
     }
 
@@ -406,6 +422,7 @@ public actor CastSessionCoordinator {
         self.currentMediaTitle = nil
 
         switch device.type {
+        /* Non-Chromecast protocols commented out
         case .roku:
             let url = RokuECPClient.buildKeypressURL(deviceIP: device.ipAddress, key: "Back")
             try? await sendHTTPPost(url: url)
@@ -413,6 +430,7 @@ public actor CastSessionCoordinator {
         case .dlna:
             let soap = UPnPClient.generateStopPayload()
             await sendSOAP(action: "Stop", payload: soap, on: device)
+        */
 
         case .chromecast:
             if let client = self.castClient {
@@ -444,14 +462,18 @@ public actor CastSessionCoordinator {
             }
             self.mediaSessionId = nil
 
+        /*
         case .web:
             break
+        */
         }
 
         if let client = self.castClient, await client.isConnected {
             transition(.idle, ready: true)
+        /* Non-Chromecast branch commented out
         } else if !disconnect && selectedDevice != nil && selectedDevice?.type != .chromecast {
             transition(.idle, ready: true)
+        */
         } else {
             transition(.idle, ready: false)
         }
@@ -464,12 +486,14 @@ public actor CastSessionCoordinator {
         let hours = Int(seconds) / 3600
         let minutes = (Int(seconds) % 3600) / 60
         let secs = Int(seconds) % 60
-        let timeString = String(format: "%02d:%02d:%02d", hours, minutes, secs)
+        let _ = String(format: "%02d:%02d:%02d", hours, minutes, secs)
 
         switch device.type {
+        /* Non-Chromecast protocols commented out
         case .dlna:
             let soap = UPnPClient.generateSeekPayload(targetTime: timeString)
             await sendSOAP(action: "Seek", payload: soap, on: device)
+        */
 
         case .chromecast:
             if let mediaSessionId = self.mediaSessionId,
@@ -482,8 +506,10 @@ public actor CastSessionCoordinator {
                 try? await sendCastPayload(payload, namespace: CastNamespaces.media, destinationId: transportId)
             }
 
+        /*
         case .roku, .web:
             break
+        */
         }
     }
 
@@ -876,8 +902,8 @@ public actor CastSessionCoordinator {
         }
     }
 
-    // MARK: - Networking (Roku / DLNA)
-
+    // MARK: - Networking (Roku / DLNA) commented out per single-goal requirement (Chromecast only)
+    /*
     private func sendSOAP(action: String, payload: String, on device: DiscoveredDevice) async {
         guard let controlURL = device.controlURL else { return }
         if let poster = self.httpPoster {
@@ -904,4 +930,5 @@ public actor CastSessionCoordinator {
         }
         _ = try await URLSession.shared.data(for: request)
     }
+    */
 }

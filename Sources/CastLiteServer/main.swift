@@ -19,9 +19,9 @@ Task {
         print("  - Live HLS Playlist:   http://localhost:\(port)/stream.m3u8")
         print("  - Debug status:        http://localhost:\(port)/debug\n")
 
-        print("Scanning local network for Smart TVs (SSDP/mDNS)...")
+        print("Scanning local network for Smart TVs (Chromecast mDNS)...")
         await discoveryEngine.startDiscovery()
-        await discoveryEngine.sendSSDPMSearch()
+        // await discoveryEngine.sendSSDPMSearch() // SSDP commented out
 
         try? await Task.sleep(nanoseconds: 3_000_000_000)
         let found = await discoveryEngine.devices

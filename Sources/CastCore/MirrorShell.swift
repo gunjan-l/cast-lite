@@ -3,7 +3,7 @@ import Foundation
 /// Tabs the app can show. Only `AppShell.visibleTabs` are reachable in v1.
 public enum AppTab: Hashable, Sendable {
     case mirror
-    case cast
+    // case cast commented out per single-goal requirement
     case settings
 }
 

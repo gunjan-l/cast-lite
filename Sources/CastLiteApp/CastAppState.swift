@@ -8,7 +8,9 @@ public final class CastAppState: ObservableObject {
     public let coordinator: CastSessionCoordinator
     public let networkHelper: NetworkInterfaceHelper
     public let discoveryEngine: DiscoveryEngine
+    /* StoreKit 2 SubscriptionManager commented out per single-goal requirement (Chromecast screen mirror only)
     public let subscriptionManager: SubscriptionManager
+    */
 
     private var selection = DeviceSelection()
     private var selectionController: DeviceSelectionController?
@@ -28,13 +30,14 @@ public final class CastAppState: ObservableObject {
     public init(
         coordinator: CastSessionCoordinator = CastSessionCoordinator(),
         networkHelper: NetworkInterfaceHelper = NetworkInterfaceHelper(),
-        discoveryEngine: DiscoveryEngine = DiscoveryEngine(),
+        discoveryEngine: DiscoveryEngine = DiscoveryEngine()
+        /* subscriptionManager commented out
         subscriptionManager: SubscriptionManager = SubscriptionManager()
+        */
     ) {
         self.coordinator = coordinator
         self.networkHelper = networkHelper
         self.discoveryEngine = discoveryEngine
-        self.subscriptionManager = subscriptionManager
         self.selectionController = DeviceSelectionController { [weak self] device in
             await self?.applySelection(device)
         }
@@ -105,65 +108,15 @@ public final class CastAppState: ObservableObject {
         }
     }
 
-    public func castMedia(name: String, url: String) async throws {
-        guard let device = selectedDevice else {
-            throw CastTransportError.notConnected
-        }
-        try await coordinator.castMedia(url: url, to: device, title: name)
-        self.streamURL = url
-        self.isPlaying = true
-        await syncCoordinatorProperties()
-    }
-
-    public func play() {
-        Task {
-            try? await coordinator.play()
-            self.isPlaying = true
-        }
-    }
-
-    public func pause() {
-        Task {
-            try? await coordinator.pause()
-            self.isPlaying = false
-        }
-    }
-
-    public func togglePlayPause() {
-        if isPlaying {
-            pause()
-        } else {
-            play()
-        }
-    }
-
-    public func seek(seconds: Double) {
-        self.playbackPosition = seconds
-        Task {
-            try? await coordinator.seek(seconds: seconds)
-        }
-    }
-
-    public func setVolume(sliderValue: Double) {
-        self.currentVolume = sliderValue
-        let normalized = max(0.0, min(1.0, sliderValue / 100.0))
-        Task {
-            try? await coordinator.setVolume(level: normalized)
-        }
-    }
-
-    public func stopPlayback() {
-        Task {
-            do {
-                try await self.coordinator.stop()
-            } catch {
-                self.errorMessage = error.localizedDescription
-            }
-            self.isPlaying = false
-            self.streamURL = ""
-            await self.syncCoordinatorProperties()
-        }
-    }
+    /* Non-screen-mirror media casting & playback controls commented out per single-goal requirement (Chromecast screen mirror only)
+    public func castMedia(name: String, url: String) async throws { ... }
+    public func play() { ... }
+    public func pause() { ... }
+    public func togglePlayPause() { ... }
+    public func seek(seconds: Double) { ... }
+    public func setVolume(sliderValue: Double) { ... }
+    public func stopPlayback() { ... }
+    */
 
     public func startDiscovery() {
         Task {
@@ -188,7 +141,7 @@ public final class CastAppState: ObservableObject {
                 }
             }
             await discoveryEngine.restartDiscovery()
-            await discoveryEngine.sendAllSSDPMSearches()
+            // await discoveryEngine.sendAllSSDPMSearches() // SSDP commented out
             let devs = await discoveryEngine.devices
             self.discoveredDevices = devs
         }
