@@ -1031,5 +1031,80 @@ final class CastSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(counter.count, 3)
         let phase = await coordinator.phase
         XCTAssertEqual(phase, .failed(.reconnectFailed))
-    }}
+    }
+
+    func testPortRefusedSurfacesDeviceDoesNotSupportCastTypedError() async throws {
+        let mockDevice = MockChromecastDevice()
+        mockDevice.transport.shouldFailConnection = CastTransportError.deviceDoesNotSupportCast
+        let coordinator = CastSessionCoordinator(transportFactory: { _ in mockDevice.transport })
+
+        do {
+            try await coordinator.connect(to: makeChromecastDevice())
+            XCTFail("Expected connect to throw deviceDoesNotSupportCast")
+        } catch let failure as CastFailure {
+            XCTAssertEqual(failure, .deviceDoesNotSupportCast)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        let phase = await coordinator.phase
+        XCTAssertEqual(phase, .failed(.deviceDoesNotSupportCast))
+        let message = await coordinator.errorMessage
+        XCTAssertTrue(message?.contains("Chromecast") == true || message?.contains("8009") == true)
+    }
+
+    func testPortRefusedByStringReasonSurfacesDeviceDoesNotSupportCast() async throws {
+        let mockDevice = MockChromecastDevice()
+        mockDevice.transport.shouldFailConnection = CastTransportError.connectionFailed("Connection refused (ECONNREFUSED)")
+        let coordinator = CastSessionCoordinator(transportFactory: { _ in mockDevice.transport })
+
+        do {
+            try await coordinator.connect(to: makeChromecastDevice())
+            XCTFail("Expected connect to throw")
+        } catch let failure as CastFailure {
+            XCTAssertEqual(failure, .deviceDoesNotSupportCast)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        let phase = await coordinator.phase
+        XCTAssertEqual(phase, .failed(.deviceDoesNotSupportCast))
+    }
+
+    func testHostUnreachableSurfacesDeviceDoesNotSupportCast() async throws {
+        let mockDevice = MockChromecastDevice()
+        mockDevice.transport.shouldFailConnection = CastTransportError.connectionFailed("No route to host (EHOSTUNREACH)")
+        let coordinator = CastSessionCoordinator(transportFactory: { _ in mockDevice.transport })
+
+        do {
+            try await coordinator.connect(to: makeChromecastDevice())
+            XCTFail("Expected connect to throw")
+        } catch let failure as CastFailure {
+            XCTAssertEqual(failure, .deviceDoesNotSupportCast)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        let phase = await coordinator.phase
+        XCTAssertEqual(phase, .failed(.deviceDoesNotSupportCast))
+    }
+
+    func testTransportConnectTimeoutSurfacesConnectTimeoutFailure() async throws {
+        let mockDevice = MockChromecastDevice()
+        mockDevice.transport.shouldFailConnection = CastTransportError.connectTimeout
+        let coordinator = CastSessionCoordinator(transportFactory: { _ in mockDevice.transport })
+
+        do {
+            try await coordinator.connect(to: makeChromecastDevice())
+            XCTFail("Expected connect to throw connectTimeout")
+        } catch let failure as CastFailure {
+            XCTAssertEqual(failure, .connectTimeout)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        let phase = await coordinator.phase
+        XCTAssertEqual(phase, .failed(.connectTimeout))
+    }
+}
 

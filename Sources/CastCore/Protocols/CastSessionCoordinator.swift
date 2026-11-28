@@ -26,6 +26,8 @@ public enum CastFailure: Error, Equatable, Sendable {
     case reconnectFailed
     /// The phone has no Wi-Fi address the TV could fetch the stream from.
     case networkUnavailable(String)
+    /// Port 8009 is refused or unreachable (non-Chromecast device or closed port).
+    case deviceDoesNotSupportCast
 
     public var message: String {
         switch self {
@@ -45,6 +47,8 @@ public enum CastFailure: Error, Equatable, Sendable {
             return "TV disconnected. Streaming stopped."
         case .networkUnavailable(let reason):
             return reason
+        case .deviceDoesNotSupportCast:
+            return "The selected device does not have Chromecast built-in enabled or port 8009 is closed."
         }
     }
 }
@@ -123,7 +127,7 @@ public actor CastSessionCoordinator {
         self.customCastClient = castClient
         self.castClient = castClient
         #if canImport(Network)
-        self.transportFactory = transportFactory ?? { _ in NWConnectionCastTransport() }
+        self.transportFactory = transportFactory ?? { _ in NWConnectionCastTransport(connectTimeout: connectTimeout) }
         #else
         self.transportFactory = transportFactory
         #endif
@@ -194,9 +198,23 @@ public actor CastSessionCoordinator {
         if let failure = error as? CastFailure { return failure }
         if let transportError = error as? CastTransportError {
             switch transportError {
-            case .waiting(let reason): return .localNetworkPermission(reason)
-            case .connectionFailed(let reason), .sendFailed(let reason): return .connectionFailed(reason)
-            default: return .connectionFailed("\(transportError)")
+            case .waiting(let reason):
+                return .localNetworkPermission(reason)
+            case .connectTimeout:
+                return .connectTimeout
+            case .deviceDoesNotSupportCast:
+                return .deviceDoesNotSupportCast
+            case .connectionFailed(let reason), .sendFailed(let reason):
+                if CastTransportError.isDeviceDoesNotSupportCast(description: reason) {
+                    return .deviceDoesNotSupportCast
+                }
+                return .connectionFailed(reason)
+            case .notConnected:
+                return .connectionFailed("not connected")
+            case .alreadyConnected:
+                return .connectionFailed("already connected")
+            case .cancelled:
+                return .connectionFailed("cancelled")
             }
         }
         if let v2 = error as? CastV2Error {
@@ -207,7 +225,11 @@ public actor CastSessionCoordinator {
             default: return .connectionFailed("\(v2)")
             }
         }
-        return .connectionFailed(error.localizedDescription)
+        let desc = error.localizedDescription
+        if CastTransportError.isDeviceDoesNotSupportCast(description: desc) {
+            return .deviceDoesNotSupportCast
+        }
+        return .connectionFailed(desc)
     }
 
     // MARK: - Device Selection
