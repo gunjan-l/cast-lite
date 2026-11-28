@@ -3,6 +3,15 @@ import Foundation
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
+#if canImport(CoreMedia)
+import CoreMedia
+#endif
+#if canImport(CoreVideo)
+import CoreVideo
+#endif
+#if canImport(ReplayKit)
+import ReplayKit
+#endif
 
 /// Display orientation states for ReplayKit screen capture.
 public enum DisplayOrientation: Sendable, Equatable {
@@ -126,4 +135,42 @@ public struct OrientationAdapter: Sendable {
             )
         }
     }
+
+    #if canImport(CoreMedia)
+    /// Determines display orientation for a CMSampleBuffer frame.
+    public func orientation(for sampleBuffer: CMSampleBuffer) -> DisplayOrientation {
+        #if canImport(ReplayKit)
+        if let orientationAttachment = CMGetAttachment(
+            sampleBuffer,
+            key: RPVideoSampleOrientationKey as CFString,
+            attachmentModeOut: nil
+        ) as? NSNumber {
+            return orientation(fromReplayKitOrientation: orientationAttachment.intValue)
+        }
+        #endif
+
+        #if canImport(CoreVideo)
+        if let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
+            let width = CVPixelBufferGetWidth(imageBuffer)
+            let height = CVPixelBufferGetHeight(imageBuffer)
+            return orientation(width: width, height: height)
+        }
+        #endif
+
+        return .portrait
+    }
+
+    /// Computes scaling and fitted dimensions for a CMSampleBuffer frame into target canvas.
+    public func calculateFittedDimensions(for sampleBuffer: CMSampleBuffer) -> FittedDimensions {
+        #if canImport(CoreVideo)
+        if let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
+            let width = CVPixelBufferGetWidth(imageBuffer)
+            let height = CVPixelBufferGetHeight(imageBuffer)
+            return calculateFittedDimensions(inputWidth: width, inputHeight: height)
+        }
+        #endif
+
+        return calculateFittedDimensions(inputWidth: targetWidth, inputHeight: targetHeight)
+    }
+    #endif
 }

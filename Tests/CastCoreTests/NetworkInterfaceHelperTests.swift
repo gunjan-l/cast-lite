@@ -116,4 +116,22 @@ final class NetworkInterfaceHelperTests: XCTestCase {
         // Should execute without crashing or memory issues, returning non-nil array
         XCTAssertNotNil(interfaces)
     }
+
+    // MARK: - Loopback Check Tests
+
+    func testIsLoopbackHelperIdentifiesLoopbackAddresses() {
+        XCTAssertTrue(NetworkInterfaceHelper.isLoopback(host: "127.0.0.1"))
+        XCTAssertTrue(NetworkInterfaceHelper.isLoopback(host: "127.0.0.2"))
+        XCTAssertTrue(NetworkInterfaceHelper.isLoopback(host: "localhost"))
+        XCTAssertTrue(NetworkInterfaceHelper.isLoopback(host: "LOCALHOST"))
+        XCTAssertTrue(NetworkInterfaceHelper.isLoopback(host: "::1"))
+        XCTAssertTrue(NetworkInterfaceHelper.isLoopback(host: "[::1]"))
+    }
+
+    func testIsLoopbackHelperRejectsNonLoopbackAddresses() {
+        XCTAssertFalse(NetworkInterfaceHelper.isLoopback(host: "192.168.1.100"))
+        XCTAssertFalse(NetworkInterfaceHelper.isLoopback(host: "10.0.0.1"))
+        XCTAssertFalse(NetworkInterfaceHelper.isLoopback(host: "172.16.0.5"))
+        XCTAssertFalse(NetworkInterfaceHelper.isLoopback(host: "tv.local"))
+    }
 }

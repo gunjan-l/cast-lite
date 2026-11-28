@@ -91,7 +91,6 @@ public actor CastSessionCoordinator {
     public var activeDevice: DiscoveredDevice? { selectedDevice }
     public private(set) var isReconnecting: Bool = false
     public private(set) var errorMessage: String?
-    public private(set) var activeMirrorStream: MirrorStream?
     public private(set) var activeStreamingEngine: (any LiveStreamingEngine)?
 
     public private(set) var currentMediaURL: String?
@@ -285,47 +284,6 @@ public actor CastSessionCoordinator {
 
     @discardableResult
     public func startScreenMirror(
-        mirrorStream: MirrorStream,
-        networkHelper: NetworkInterfaceHelper = .shared,
-        port: Int? = nil,
-        waitForFirstSegment: Bool = false
-    ) async throws -> String {
-        self.activeMirrorStream = mirrorStream
-        let boundPort = try await mirrorStream.start()
-        let portToUse = UInt16(port ?? Int(boundPort))
-        let resolvedURL: String
-        let viewerURL: String
-        do {
-            (resolvedURL, _) = try networkHelper.resolveStreamURL(port: portToUse, path: "stream.m3u8")
-            (viewerURL, _) = try networkHelper.resolveStreamURL(port: portToUse, path: "view")
-        } catch {
-            await mirrorStream.stop()
-            self.activeMirrorStream = nil
-            fail(.networkUnavailable(error.localizedDescription))
-            throw error
-        }
-        self.currentMediaURL = resolvedURL
-        self.currentViewerURL = viewerURL
-
-        if waitForFirstSegment {
-            while mirrorStream.status().segmentCount == 0 {
-                try? await Task.sleep(nanoseconds: 50_000_000)
-            }
-        }
-
-        if let device = selectedDevice {
-            try await castMedia(url: resolvedURL, to: device, title: "Screen Mirror")
-        } else {
-            // Browser-only session when no TV is selected
-            self.isPlaying = true
-            transition(.playing, ready: true)
-        }
-
-        return resolvedURL
-    }
-
-    @discardableResult
-    public func startScreenMirror(
         engine: any LiveStreamingEngine,
         networkHelper: NetworkInterfaceHelper = .shared,
         port: Int? = nil,
@@ -365,32 +323,6 @@ public actor CastSessionCoordinator {
         return resolvedURL
     }
 
-    public func stopScreenMirror(mirrorStream: MirrorStream) async throws {
-        var stopError: Error?
-        do {
-            try await self.stop(disconnect: false)
-        } catch {
-            stopError = error
-        }
-        await mirrorStream.stop()
-        self.activeMirrorStream = nil
-        self.currentViewerURL = nil
-        self.currentMediaURL = nil
-        self.isPlaying = false
-        if let client = self.castClient, await client.isConnected {
-            transition(.idle, ready: true)
-        /* Non-Chromecast branch commented out
-        } else if selectedDevice != nil && selectedDevice?.type != .chromecast {
-            transition(.idle, ready: true)
-        */
-        } else {
-            transition(.idle, ready: false)
-        }
-        if let stopError {
-            throw fail(failure(from: stopError))
-        }
-    }
-
     public func stopScreenMirror(engine: any LiveStreamingEngine) async throws {
         var stopError: Error?
         do {
@@ -417,8 +349,7 @@ public actor CastSessionCoordinator {
 
     public func castMedia(url: String, to device: DiscoveredDevice, title: String? = nil) async throws {
         if let components = URLComponents(string: url), let host = components.host {
-            let lower = host.lowercased()
-            if lower == "127.0.0.1" || lower == "localhost" || lower == "::1" || lower == "[::1]" {
+            if NetworkInterfaceHelper.isLoopback(host: host) {
                 throw fail(.networkUnavailable("Cannot cast loopback URL (\(host)) to TV"))
             }
         }
@@ -704,10 +635,6 @@ public actor CastSessionCoordinator {
         self.mediaSessionId = nil
         self.activeTransportId = nil
 
-        if let controller = self.activeMirrorStream {
-            await controller.stop()
-            self.activeMirrorStream = nil
-        }
         if let engine = self.activeStreamingEngine {
             await engine.stop()
             self.activeStreamingEngine = nil

@@ -48,8 +48,8 @@ public struct MirrorView: View {
                 statusSection
                 Section {
                     tvRow
-                    if appState.isStreaming, let viewerURL = (!appState.viewerURL.isEmpty ? appState.viewerURL : (appState.streamURL.isEmpty ? nil : appState.streamURL.replacingOccurrences(of: "/stream.m3u8", with: "/view").replacingOccurrences(of: "/playlist.m3u8", with: "/view"))) {
-                        LabeledContent("Browser Viewer", value: viewerURL)
+                    if appState.isStreaming, !appState.viewerURL.isEmpty {
+                        LabeledContent("Browser Viewer", value: appState.viewerURL)
                             .textSelection(.enabled)
                     }
                 }
@@ -167,6 +167,22 @@ public struct MirrorView: View {
                         .foregroundStyle(.red)
                         .multilineTextAlignment(.leading)
                         .padding(.top, 4)
+                }
+                if statusInput.localNetworkDeclined {
+                    Button {
+                        #if canImport(UIKit)
+                        if let settingsURL = URL(string: UIApplication.openSettingsURLString),
+                           UIApplication.shared.canOpenURL(settingsURL) {
+                            UIApplication.shared.open(settingsURL)
+                        }
+                        #endif
+                    } label: {
+                        Label("Open Settings", systemImage: "gearshape")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding(.top, 4)
+                    .accessibilityHint("Opens iOS Settings to enable Local Network access")
                 }
             }
             .frame(maxWidth: .infinity)

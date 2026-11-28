@@ -133,8 +133,8 @@ public final class MockStreamEngine: LiveStreamingEngine, @unchecked Sendable {
 
         let owner = self
 
-        // 1. Live HLS playlist route
-        await server.registerRoute(path: "/playlist.m3u8") { _ in
+        // 1. Live HLS playlist route (with stream.m3u8 compatibility alias)
+        let playlistHandler: HTTPServer.RouteHandler = { _ in
             guard let playlist = owner.generatePlaylist() else {
                 return HTTPResponse.notFound()
             }
@@ -149,23 +149,8 @@ public final class MockStreamEngine: LiveStreamingEngine, @unchecked Sendable {
                 body: Data(playlist.utf8)
             )
         }
-
-        // Compatibility alias for stream.m3u8
-        await server.registerRoute(path: "/stream.m3u8") { _ in
-            guard let playlist = owner.generatePlaylist() else {
-                return HTTPResponse.notFound()
-            }
-            return HTTPResponse(
-                statusCode: 200,
-                statusText: "OK",
-                headers: [
-                    "Content-Type": "application/vnd.apple.mpegurl",
-                    "Cache-Control": "no-cache, no-store, must-revalidate",
-                    "Access-Control-Allow-Origin": "*"
-                ],
-                body: Data(playlist.utf8)
-            )
-        }
+        await server.registerRoute(path: "/playlist.m3u8", handler: playlistHandler)
+        await server.registerRoute(path: "/stream.m3u8", handler: playlistHandler)
 
         // 2. Browser viewer routes
         await server.registerRoute(path: "/view") { _ in

@@ -163,6 +163,18 @@ public struct NetworkInterfaceHelper: Sendable {
         }
         throw StreamURLError.noWiFiIPv4Address
     }
+    /// Determines whether the provided host string represents a loopback address or localhost.
+    public static func isLoopback(host: String) -> Bool {
+        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed == "127.0.0.1" || trimmed == "localhost" || trimmed == "::1" || trimmed == "[::1]" {
+            return true
+        }
+        if trimmed.hasPrefix("127.") {
+            return true
+        }
+        return false
+    }
+
     public static func formatStreamURL(host: String, port: UInt16, path: String = "view") -> String {
         let cleanPath = path.hasPrefix("/") ? String(path.dropFirst()) : path
         let formattedHost = (host.contains(":") && !host.hasPrefix("[")) ? "[\(host)]" : host
